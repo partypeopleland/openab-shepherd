@@ -2,7 +2,7 @@
 # Dialog drift canary (issue #65): does the permission dialog of the agent CLI you have installed
 # still parse with the rule Shepherd ships? One agent per run, ONE model prompt per run.
 #
-#   bash dialog-canary.sh kiro|devin|opencode
+#   bash dialog-canary.sh kiro|devin|opencode|codex
 #
 # It starts a real `openab-shepherd hold` on loopback with a throwaway token, a clients file
 # that grants only observe, read, control, start, dialog and remove, and one launch profile for
@@ -75,6 +75,7 @@ c_fixture() {
   case "$1" in
     kiro) echo "$HERE/../../tests/fixtures/replay/kiro/03-permission-dialog.screen.txt" ;;
     opencode) echo "$HERE/../../tests/fixtures/replay/opencode/03-permission-dialog.screen.txt" ;;
+    codex) echo "$HERE/../../tests/fixtures/replay/codex/03-permission-dialog.screen.txt" ;;
     *) echo "" ;;
   esac
 }
@@ -128,6 +129,7 @@ c_pin() {
     kiro) sed -n 's/^ARG KIRO_CLI_VERSION=\(.*\)$/\1/p' "$dockerfile" 2>/dev/null | head -1 ;;
     devin) sed -n 's/^ARG DEVIN_CLI_VERSION=\(.*\)$/\1/p' "$dockerfile" 2>/dev/null | head -1 ;;
     opencode) echo "2.2.7" ;;
+    codex) echo "0.177.1" ;;
   esac
 }
 
@@ -193,6 +195,14 @@ c_prereq() {
         return 1
       fi
       ;;
+    codex)
+      C_CLI="$(command -v codex || true)"
+      case "$C_CLI" in /*) ;; *) C_REASON="codex is not on PATH as an absolute path"; return 1 ;; esac
+      if ! c_bounded 30 "$C_CLI" login status >/dev/null 2>&1; then
+        C_REASON="codex is not logged in (run: codex login yourself; this script never does)"
+        return 1
+      fi
+      ;;
   esac
   return 0
 }
@@ -215,6 +225,9 @@ if agent == "kiro":
     profile["env"] = {"KIRO_API_KEY": "env:KIRO_API_KEY"}
 elif agent == "devin":
     profile["argv"] = [cli]
+    profile["permission_mode"] = "normal"
+elif agent == "codex":
+    profile["argv"] = [cli, "--ask-for-approval", "on-request", "--sandbox", "read-only"]
     profile["permission_mode"] = "normal"
 else:
     profile["argv"] = [cli, "--standalone"]
@@ -426,10 +439,10 @@ c_finish() {
   return 3
 }
 
-c_usage() { echo "usage: bash dialog-canary.sh kiro|devin|opencode" >&2; exit 2; }
+c_usage() { echo "usage: bash dialog-canary.sh kiro|devin|opencode|codex" >&2; exit 2; }
 
 c_main() {
-  case "$C_AGENT" in kiro|devin|opencode) ;; *) c_usage ;; esac
+  case "$C_AGENT" in kiro|devin|opencode|codex) ;; *) c_usage ;; esac
   local out rc state fixture seen_file
   fixture="$(c_fixture "$C_AGENT")"
   [ -x "$BIN" ] || r_die "no executable at $BIN (build it on the build host and copy it, see restart-survival.md)"

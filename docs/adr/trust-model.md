@@ -73,4 +73,4 @@ The phases once planned in #4 are non-goals as well: per-client pane ownership, 
 
 ## Freeze new screen dialects
 
-The per-agent dialog parsers in place today stay. No new screen-scraped dialect is added without a measured fixture and a version pin. Claude Code remains planned. The local Codex dialect targets measured 0.177.1 pickers and requires OSC 7501 to corroborate the dialog state.
+The per-agent dialog parsers in place today stay. No new screen-scraped dialect is added without a measured fixture and a version pin. Claude Code remains planned. The local Codex dialect targets measured 0.177.1 pickers and requires OSC 7501 to corroborate the dialog state. This status report is an explicit integration prerequisite, not something the visible picker alone can prove: a Codex build that does not emit `blocked` with the matching `permission` or `question` kind cannot be answered by Shepherd. Recheck the status and picker together with the Codex dialog canary before changing the pinned version.

@@ -574,6 +574,46 @@ pub fn check_agent_argv(agent: Agent, argv: &[String]) -> Result<(), String> {
             ));
         }
     }
+    // Codex can turn off both approval and sandboxing from argv, including
+    // through a shell wrapper. A pane using that mode has no approval picker
+    // for answer_dialog to enforce. Check the operator's profile and appended
+    // call arguments before the pane starts.
+    if agent == Agent::Codex
+        || argv
+            .iter()
+            .any(|arg| arg.to_ascii_lowercase().contains("codex"))
+    {
+        let lower: Vec<String> = argv.iter().map(|arg| arg.to_ascii_lowercase()).collect();
+        let unsafe_arg = lower.iter().any(|arg| {
+            arg.contains("--dangerously-bypass-approvals-and-sandbox")
+                || arg.contains("--yolo")
+                || arg.contains("--full-auto")
+                || arg.contains("--approve-for-me")
+                || arg.contains("--dangerously-bypass-hook-trust")
+                || arg.contains("--ask-for-approval=never")
+                || arg.contains("--ask-for-approval never")
+                || arg.contains("--sandbox=danger-full-access")
+                || arg.contains("--sandbox danger-full-access")
+                || arg.contains("-a never")
+                || arg.contains("-a=never")
+                || arg.contains("-s danger-full-access")
+                || arg.contains("-s=danger-full-access")
+                || arg == "-c"
+                || arg == "--config"
+                || arg.contains("--config")
+                || arg == "-p"
+                || arg == "--profile"
+                || arg.contains("--profile")
+                || arg.contains(" -c ")
+                || arg.contains(" -p ")
+        }) || lower.windows(2).any(|pair| {
+            (pair[0] == "--ask-for-approval" || pair[0] == "-a") && pair[1] == "never"
+                || (pair[0] == "--sandbox" || pair[0] == "-s") && pair[1] == "danger-full-access"
+        });
+        if unsafe_arg {
+            return Err("Codex approval or sandbox bypass flags are refused".to_string());
+        }
+    }
     if agent == Agent::Devin {
         if argv
             .iter()
@@ -1356,6 +1396,31 @@ mod tests {
         // The same flags are not another agent's business, and harmless arguments pass.
         assert!(check_agent_argv(Agent::Kiro, &argv(&["kiro-cli", "--permission-mode"])).is_ok());
         assert!(check_agent_argv(Agent::Devin, &argv(&["devin", "--model", "x"])).is_ok());
+    }
+
+    #[test]
+    fn codex_launch_refuses_approval_and_sandbox_bypasses() {
+        let argv = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        for args in [
+            vec!["codex", "--dangerously-bypass-approvals-and-sandbox"],
+            vec!["codex", "--ask-for-approval", "never"],
+            vec!["codex", "-a=never"],
+            vec!["codex", "--sandbox", "danger-full-access"],
+            vec!["codex", "--approve-for-me"],
+            vec!["codex", "--config", "approval_policy=never"],
+            vec!["sh", "-c", "codex --ask-for-approval never"],
+        ] {
+            assert!(
+                check_agent_argv(Agent::Codex, &argv(&args)).is_err(),
+                "{args:?}"
+            );
+        }
+        assert!(check_agent_argv(Agent::Codex, &argv(&["codex", "-a", "on-request"])).is_ok());
+        assert!(check_agent_argv(
+            Agent::Codex,
+            &argv(&["codex", "--sandbox", "workspace-write"])
+        )
+        .is_ok());
     }
 
     #[test]

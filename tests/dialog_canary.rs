@@ -92,6 +92,19 @@ fn recorded() -> Vec<(&'static str, String, &'static str)> {
 }
 
 #[test]
+fn codex_structural_check_accepts_fixture_and_rejects_ambiguous_command() {
+    let screen = read(&fixture("codex"));
+    let (ok, text) = check("codex", &screen, Some("canary_marker.txt"), "good");
+    assert!(ok, "{text}");
+    let bad = screen.replace(
+        "  $ touch /test/canary_marker.txt",
+        "  $ /bin/true\n  $ touch /test/canary_marker.txt",
+    );
+    let (ok, _) = check("codex", &bad, Some("canary_marker.txt"), "ambiguous");
+    assert!(!ok);
+}
+
+#[test]
 fn the_check_accepts_the_recorded_dialog_of_each_agent_and_so_does_the_parser() {
     for (agent, screen, marker) in recorded() {
         assert!(

@@ -54,9 +54,11 @@ impl Dialog {
         labels.iter().find_map(|label| {
             let mut matches = self.options.iter().enumerate().filter(|(_, row)| {
                 *row == label
-                    || row
-                        .strip_prefix(label)
-                        .is_some_and(|hint| hint.starts_with(" (") && hint.ends_with(')'))
+                    || match *label {
+                        "Yes, proceed" => *row == "Yes, proceed (y)",
+                        CANCEL_LABEL => *row == "No, and tell Codex what to do differently (esc)",
+                        _ => false,
+                    }
             });
             let (index, _) = matches.next()?;
             matches.next().is_none().then_some(index)
@@ -84,7 +86,7 @@ impl Dialog {
                 .split_once("\n$ ")
                 .map(|(_, command)| command)
                 .or_else(|| self.subject.strip_prefix("$ "))
-                .unwrap_or(&self.subject)
+                .expect("a parsed shell picker has exactly one command")
         } else {
             &self.subject
         };
@@ -177,7 +179,8 @@ pub(crate) fn parse(screen: &str) -> Option<Dialog> {
     let subject = match kind {
         Kind::Permission => {
             if options.len() < 2
-                || (title == SHELL && !subject.iter().any(|line| line.starts_with("$ ")))
+                || (title == SHELL
+                    && subject.iter().filter(|line| line.starts_with("$ ")).count() != 1)
                 || ((title == EDIT || title == GRANT) && subject.is_empty())
             {
                 return None;
@@ -305,6 +308,15 @@ mod tests {
     }
 
     #[test]
+    fn codex_recorded_shell_fixture_matches_the_parser() {
+        let screen = include_str!("../tests/fixtures/replay/codex/03-permission-dialog.screen.txt");
+        let parsed = parse(screen).unwrap();
+        assert_eq!(parsed.to_json()["command"], "touch /test/canary_marker.txt");
+        assert_eq!(parsed.target(Choice::AllowOnce), Some(0));
+        assert_eq!(parsed.target(Choice::DenyOnce), Some(2));
+    }
+
+    #[test]
     fn codex_trust_requires_human_input_and_update_only_allows_skip() {
         let trust = parse(TRUST_SCREEN).unwrap();
         assert_eq!(trust.to_json()["choice_source"], "authenticated_operator");
@@ -360,6 +372,25 @@ mod tests {
         );
         assert!(parse(&spoofed).is_none());
         assert!(parse(&format!("  Folder access\n{SHELL_SCREEN}")).is_some());
+    }
+
+    #[test]
+    fn codex_rejects_multiple_shell_commands_and_unmeasured_allow_hints() {
+        let multiple = SHELL_SCREEN.replace(
+            "  $ /usr/bin/touch /test/marker",
+            "  $ /bin/true\n  $ /usr/bin/touch /test/marker",
+        );
+        assert!(parse(&multiple).is_none());
+        let misleading = SHELL_SCREEN.replace("Yes, proceed (y)", "Yes, proceed (always)");
+        assert_eq!(parse(&misleading).unwrap().target(Choice::AllowOnce), None);
+        let multiline = SHELL_SCREEN.replace(
+            "  $ /usr/bin/touch /test/marker",
+            "  $ printf '%s'\n  '/test/marker'",
+        );
+        assert_eq!(
+            parse(&multiline).unwrap().to_json()["command"],
+            "printf '%s'\n'/test/marker'"
+        );
     }
 
     #[test]

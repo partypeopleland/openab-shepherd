@@ -32,6 +32,9 @@ OC_HEADING = "\u25b3 Permission required"
 OC_BAR = "\u2503"
 OC_OPTIONS = ["Allow once", "Always allow", "Reject"]
 OC_HINT = "ctrl+f fullscreen"
+CODEX_HEADING = "Would you like to run the following command?"
+CODEX_FOOTER = "Press enter to confirm or esc to cancel"
+CODEX_OPTIONS = ["Yes, proceed", "Yes, and don't ask again", "No, and tell Codex what to do differently"]
 
 LOGIN_PATTERNS = [
     r"not logged in",
@@ -52,7 +55,34 @@ class Mismatch(Exception):
 
 def skeleton(agent, screen):
     """The structure of the one dialog on the screen; Mismatch when there is not exactly one."""
-    return {"kiro": _kiro, "devin": _devin, "opencode": _opencode}[agent](screen.splitlines())
+    return {"kiro": _kiro, "devin": _devin, "opencode": _opencode,
+            "codex": _codex}[agent](screen.splitlines())
+
+
+def _codex(lines):
+    rows = [line.strip() for line in lines]
+    heads = [i for i, row in enumerate(rows) if row == CODEX_HEADING]
+    if len(heads) != 1 or not rows or rows[-1] != CODEX_FOOTER:
+        raise Mismatch("Codex heading or footer is missing or ambiguous")
+    body = lines[heads[0] + 1:-1]
+    commands = [line.strip()[2:] for line in body if line.strip().startswith("$ ")]
+    if len(commands) != 1:
+        raise Mismatch("expected exactly one Codex shell command")
+    options = []
+    cursors = 0
+    for line in body:
+        match = re.match(r"^(› |  )(\d+)\. (.*)$", line)
+        if match:
+            if int(match.group(2)) != len(options) + 1:
+                raise Mismatch("Codex options are not consecutive")
+            cursors += match.group(1) == "› "
+            options.append(match.group(3))
+    if len(options) != 3:
+        raise Mismatch("expected three Codex options")
+    names = [next((want for want in CODEX_OPTIONS if row.startswith(want)), row)
+             for row in options]
+    return {"heading": CODEX_HEADING, "tool": "$", "options": names,
+            "cursors": cursors, "command": commands[0]}
 
 
 def _kiro(lines):
@@ -195,7 +225,7 @@ def login(screen_file):
 
 
 def main(argv):
-    if len(argv) >= 3 and argv[0] == "structure" and argv[1] in ("kiro", "devin", "opencode"):
+    if len(argv) >= 3 and argv[0] == "structure" and argv[1] in ("kiro", "devin", "opencode", "codex"):
         marker = fixture = None
         rest = argv[3:]
         while rest:

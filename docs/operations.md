@@ -1205,6 +1205,15 @@ Everything not allowed is denied, and a tool with no scope mapping is denied.
 | `lease:preempt` | `draft_clear`; taking the input lease from a person who holds it (the second part is reserved, as `attach`) |
 | `routine` | `routine_create`, `routine_list`, `routine_update`, `routine_delete` |
 
+Codex `answer_dialog` supports the measured 0.177.1 pickers only. It also requires
+an OSC 7501 `blocked` status with the matching `permission` or `question` kind;
+the visible menu alone is insufficient. Launch profiles and arbitrary Codex starts
+refuse approval and sandbox bypass flags. Assign `attach:write` only to an
+authenticated human client: trust relay requires that scope, `dialog`, a
+`choice_source` matching its client ID, the visible option and the exact
+displayed trust directory. Run the [Codex dialog canary](operator-e2e/dialog-canary.md)
+before relying on a different CLI version or status integration.
+
 - A `start_pane` call that names a `profile` needs `start` and the profile on the
   list. A call with `argv` or `line` (the key present counts, even as `null`) needs
   `start:arbitrary`. `start:arbitrary` does not turn on `allow_arbitrary_command`:

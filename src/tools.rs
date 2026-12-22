@@ -1917,6 +1917,13 @@ fn command_spec(sh: &Shepherd, args: &Args) -> Result<RunSpec, ToolError> {
     if let Some(line) = line {
         spec.line = Some(validate_input(line).map_err(|err| format!("line: {err}"))?);
     }
+    let declared = declared_agent(args)?.unwrap_or(Agent::Kiro);
+    if let Some(argv) = spec.argv.as_ref() {
+        check_agent_argv(declared, argv).map_err(ToolError::from)?;
+    }
+    if let Some(line) = spec.line.as_ref() {
+        check_agent_argv(declared, std::slice::from_ref(line)).map_err(ToolError::from)?;
+    }
     if let Some(cwd) = optional_str(args, "cwd")? {
         spec.cwd = Some(validate_input(cwd).map_err(|err| format!("cwd: {err}"))?);
     }
@@ -3322,11 +3329,30 @@ fn answer_codex(
         })
     };
 
-    // Update's Esc always skips this launch. It never runs the install command
-    // or writes a dismissal. Approval pickers use Up/Down and verified Enter.
+    // Update's Esc skips this launch. The measured Codex cancellation label
+    // also advertises Esc, so deny without moving through a persistent-allow
+    // option. Other choices use Up/Down and verified Enter.
     let moves = target as isize - first.cursor as isize;
     let mut sent = Vec::new();
-    let (moves, result) = if first.kind == codex_dialog::Kind::Update {
+    let cancel_with_escape = matches!(&answer, CodexAnswer::Permission(Choice::DenyOnce))
+        && first.options[target].starts_with(codex_dialog::CANCEL_LABEL);
+    if matches!(&answer, CodexAnswer::Permission(Choice::DenyOnce)) && !cancel_with_escape {
+        let low = first.cursor.min(target);
+        let high = first.cursor.max(target);
+        if high > low + 1
+            && first.options[low + 1..high]
+                .iter()
+                .any(|option| option.starts_with("Yes, and don't ask again"))
+        {
+            return Err(ToolError::new(
+                "refused",
+                "Deny would move through a persistent Codex allow option",
+            )
+            .with("terminal", terminal)
+            .with("keys_sent", json!([])));
+        }
+    }
+    let (moves, result) = if first.kind == codex_dialog::Kind::Update || cancel_with_escape {
         (0, press_checked(Key::Esc, first.cursor))
     } else {
         let mut cursor = first.cursor;
@@ -5156,6 +5182,36 @@ mod tests {
     }
 
     #[test]
+    fn codex_arbitrary_start_refuses_bypass_before_backend_run() {
+        let fake = FakeBackend::new(true);
+        let sh = shepherd(&fake);
+        for start in [
+            json!({"argv": ["codex", "--ask-for-approval", "never"], "agent": "codex"}),
+            json!({"line": "codex --dangerously-bypass-approvals-and-sandbox"}),
+        ] {
+            assert!(call(&sh, "start_pane", &args(start)).is_err());
+        }
+        assert!(fake.state.lock().unwrap().runs.is_empty());
+    }
+
+    #[test]
+    fn codex_multiple_shell_commands_expose_no_dialog_and_send_no_key() {
+        let screen = CODEX_PICKER.replace("  $ /bin/true", "  $ /bin/true\n  $ /bin/false");
+        let (fake, sh) = codex_picker_fake("permission", &screen);
+        let output = call(&sh, "read_output", &args(json!({"terminal": "work"}))).unwrap();
+        assert!(output.get("dialog").is_none());
+        assert!(call(
+            &sh,
+            "answer_dialog",
+            &args(json!({
+                "terminal": "work", "choice": "allow_once"
+            }))
+        )
+        .is_err());
+        assert!(key_names(&fake).is_empty());
+    }
+
+    #[test]
     fn codex_read_output_exposes_only_a_complete_matching_blocked_dialog() {
         let (fake, sh) = codex_picker_fake("permission", CODEX_PICKER);
         let current = call(&sh, "read_output", &args(json!({"terminal": "work"}))).unwrap();
@@ -5226,21 +5282,16 @@ mod tests {
             denied["selected"],
             "No, and tell Codex what to do differently"
         );
-        assert_eq!(key_names(&fake), [["enter"]]);
+        assert_eq!(key_names(&fake), [["esc"]]);
     }
 
     #[test]
-    fn codex_deny_moves_past_the_persistent_allow_option() {
+    fn codex_deny_uses_escape_without_visiting_persistent_allow() {
         let screen = CODEX_PICKER.replace(
             "  2. No, and tell Codex what to do differently",
             "  2. Yes, and don't ask again for this command\n  3. No, and tell Codex what to do differently",
         );
-        let second = screen
-            .replace("› 1.", "  1.")
-            .replace("  2. Yes", "› 2. Yes");
-        let third = second.replace("› 2.", "  2.").replace("  3. No", "› 3. No");
         let (fake, sh) = codex_picker_fake("permission", &screen);
-        fake.state.lock().unwrap().next_screens = [second, third].into();
         let denied = call(
             &sh,
             "answer_dialog",
@@ -5251,18 +5302,16 @@ mod tests {
             denied["selected"],
             "No, and tell Codex what to do differently"
         );
-        assert_eq!(key_names(&fake), [["down"], ["down"], ["enter"]]);
+        assert_eq!(key_names(&fake), [["esc"]]);
     }
 
     #[test]
-    fn codex_deny_refuses_enter_when_the_dialog_changes_after_down() {
+    fn codex_deny_refuses_to_cross_persistent_allow_without_escape_label() {
         let screen = CODEX_PICKER.replace(
             "  2. No, and tell Codex what to do differently",
-            "  2. Yes, and don't ask again for this command\n  3. No, and tell Codex what to do differently",
+            "  2. Yes, and don't ask again for this command\n  3. No, continue without running it",
         );
-        let changed = screen.replace("  $ /bin/true", "  $ /bin/false");
         let (fake, sh) = codex_picker_fake("permission", &screen);
-        fake.state.lock().unwrap().next_screens = [changed].into();
         let refused = call(
             &sh,
             "answer_dialog",
@@ -5270,7 +5319,7 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(refused.data["error"], "refused");
-        assert_eq!(key_names(&fake), [["down"]]);
+        assert!(key_names(&fake).is_empty());
     }
 
     #[test]

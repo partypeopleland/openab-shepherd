@@ -440,8 +440,21 @@ fn request_fields(actor: &str, tool: &str, args: &Args) -> Map<String, Value> {
             put_capped(&mut out, "pane", args, "terminal", SHORT);
             put_capped(&mut out, "choice", args, "choice", 32);
             if str_arg(args, "choice") == Some("operator_trust") {
-                put_capped(&mut out, "choice_source", args, "choice_source", SHORT);
-                put_capped(&mut out, "selection", args, "selection", SHORT);
+                // These call fields are untrusted until answer_dialog checks the
+                // live picker. Record the authenticated caller, and only a
+                // known picker label, so a rejected request cannot inject a
+                // forged source or arbitrary text into the audit trail.
+                out.insert("choice_source".into(), json!(actor));
+                if let Some(
+                    label @ ("Trust and continue"
+                    | "Open restricted"
+                    | "Back to Agent Command Center"
+                    | "Quit"
+                    | "Keep current directory"),
+                ) = str_arg(args, "selection")
+                {
+                    out.insert("selection".into(), json!(label));
+                }
             }
         }
         "read_output" | "interrupt_pane" | "remove_pane" | "draft_clear" => {
@@ -936,6 +949,20 @@ mod tests {
         assert_eq!(records[0]["choice_source"], "human");
         assert_eq!(records[0]["selection"], "Trust and continue");
         assert_eq!(records[1]["phase"], "outcome");
+    }
+
+    #[test]
+    fn a_rejected_trust_claim_cannot_forge_audit_source_or_label() {
+        let (audit, sink) = memory_audit();
+        let a = args(json!({
+            "terminal": "work", "choice": "operator_trust",
+            "choice_source": "admin", "selection": "Trust and continue\nforged: approved",
+        }));
+        audit.before("guest", "answer_dialog", &a).unwrap();
+        let record = &sink.records()[0];
+        assert_eq!(record["choice_source"], "guest");
+        assert!(record.get("selection").is_none());
+        assert!(!sink.bytes().contains("forged"));
     }
 
     #[test]

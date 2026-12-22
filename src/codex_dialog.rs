@@ -40,9 +40,10 @@ pub(crate) struct Dialog {
 impl Dialog {
     pub(crate) fn target(&self, choice: Choice) -> Option<usize> {
         let labels: &[&str] = match (self.kind, self.title.as_str(), choice) {
-            (Kind::Trust, _, _) | (Kind::Update, _, Choice::AllowOnce) => return None,
+            (Kind::Trust, _, _)
+            | (Kind::Update, _, Choice::AllowOnce)
+            | (Kind::Permission, EDIT | GRANT, Choice::AllowOnce) => return None,
             (Kind::Update, _, Choice::DenyOnce) => &["Skip"],
-            (_, GRANT, Choice::AllowOnce) => &["Yes, grant these permissions for this turn"],
             (_, GRANT, Choice::DenyOnce) => &["No, continue without permissions"],
             (_, _, Choice::AllowOnce) => &["Yes, proceed"],
             (_, _, Choice::DenyOnce) => {
@@ -177,6 +178,7 @@ pub(crate) fn parse(screen: &str) -> Option<Dialog> {
         Kind::Permission => {
             if options.len() < 2
                 || (title == SHELL && !subject.iter().any(|line| line.starts_with("$ ")))
+                || ((title == EDIT || title == GRANT) && subject.is_empty())
             {
                 return None;
             }
@@ -324,6 +326,19 @@ mod tests {
         let update = parse(UPDATE_SCREEN).unwrap();
         assert_eq!(update.target(Choice::AllowOnce), None);
         assert_eq!(update.target(Choice::DenyOnce), Some(1));
+    }
+
+    #[test]
+    fn codex_refuses_empty_edit_and_grant_subjects() {
+        let edit = "  Would you like to make the following edits?\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel";
+        let grant = "  Would you like to grant these permissions?\n\n› 1. Yes, grant these permissions for this turn\n  2. No, continue without permissions\n\n  Press enter to confirm or esc to cancel";
+        assert!(parse(edit).is_none());
+        assert!(parse(grant).is_none());
+        let partial_edit = parse(&edit.replace("\n\n› 1.", "\n  file: /test/a\n\n› 1.")).unwrap();
+        let partial_grant =
+            parse(&grant.replace("\n\n› 1.", "\n  network access\n\n› 1.")).unwrap();
+        assert_eq!(partial_edit.target(Choice::AllowOnce), None);
+        assert_eq!(partial_grant.target(Choice::AllowOnce), None);
     }
 
     #[test]

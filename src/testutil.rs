@@ -432,7 +432,12 @@ impl TerminalBackend for FakeBackend {
             }
         }
         check(&styled).map_err(|reason| BackendError::new(ErrorKind::ScreenRefused, reason))?;
-        self.state.lock().unwrap().keys.push(keys.to_vec());
+        let mut state = self.state.lock().unwrap();
+        state.keys.push(keys.to_vec());
+        if let Some(next) = state.next_screens.pop_front() {
+            state.styled = Some(crate::opencode_dialog::fixtures::styled(&next, |_| None));
+            state.screen = Some(next);
+        }
         Ok(KeysResult {
             status: pane.status.map(|s| s.state),
             turn: pane.turn,

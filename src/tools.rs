@@ -5230,6 +5230,74 @@ mod tests {
     }
 
     #[test]
+    fn codex_deny_moves_past_the_persistent_allow_option() {
+        let screen = CODEX_PICKER.replace(
+            "  2. No, and tell Codex what to do differently",
+            "  2. Yes, and don't ask again for this command\n  3. No, and tell Codex what to do differently",
+        );
+        let second = screen
+            .replace("› 1.", "  1.")
+            .replace("  2. Yes", "› 2. Yes");
+        let third = second.replace("› 2.", "  2.").replace("  3. No", "› 3. No");
+        let (fake, sh) = codex_picker_fake("permission", &screen);
+        fake.state.lock().unwrap().next_screens = [second, third].into();
+        let denied = call(
+            &sh,
+            "answer_dialog",
+            &args(json!({"terminal": "work", "choice": "deny_once"})),
+        )
+        .unwrap();
+        assert_eq!(
+            denied["selected"],
+            "No, and tell Codex what to do differently"
+        );
+        assert_eq!(key_names(&fake), [["down"], ["down"], ["enter"]]);
+    }
+
+    #[test]
+    fn codex_deny_refuses_enter_when_the_dialog_changes_after_down() {
+        let screen = CODEX_PICKER.replace(
+            "  2. No, and tell Codex what to do differently",
+            "  2. Yes, and don't ask again for this command\n  3. No, and tell Codex what to do differently",
+        );
+        let changed = screen.replace("  $ /bin/true", "  $ /bin/false");
+        let (fake, sh) = codex_picker_fake("permission", &screen);
+        fake.state.lock().unwrap().next_screens = [changed].into();
+        let refused = call(
+            &sh,
+            "answer_dialog",
+            &args(json!({"terminal": "work", "choice": "deny_once"})),
+        )
+        .unwrap_err();
+        assert_eq!(refused.data["error"], "refused");
+        assert_eq!(key_names(&fake), [["down"]]);
+    }
+
+    #[test]
+    fn codex_blank_edit_and_grant_send_no_key() {
+        for heading in [
+            "Would you like to make the following edits?",
+            "Would you like to grant these permissions?",
+        ] {
+            let options = if heading.contains("grant") {
+                "› 1. Yes, grant these permissions for this turn\n  2. No, continue without permissions"
+            } else {
+                "› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)"
+            };
+            let screen =
+                format!("  {heading}\n\n{options}\n\n  Press enter to confirm or esc to cancel");
+            let (fake, sh) = codex_picker_fake("permission", &screen);
+            let result = call(
+                &sh,
+                "answer_dialog",
+                &args(json!({"terminal": "work", "choice": "allow_once"})),
+            );
+            assert!(result.is_err());
+            assert!(key_names(&fake).is_empty());
+        }
+    }
+
+    #[test]
     fn codex_operator_trust_requires_the_authenticated_source_and_exact_directory() {
         let (fake, sh) = codex_picker_fake("permission", CODEX_TRUST_PICKER);
         let visible = call(&sh, "read_output", &args(json!({"terminal": "work"}))).unwrap();

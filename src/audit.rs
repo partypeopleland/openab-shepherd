@@ -439,6 +439,10 @@ fn request_fields(actor: &str, tool: &str, args: &Args) -> Map<String, Value> {
         "answer_dialog" => {
             put_capped(&mut out, "pane", args, "terminal", SHORT);
             put_capped(&mut out, "choice", args, "choice", 32);
+            if str_arg(args, "choice") == Some("operator_trust") {
+                put_capped(&mut out, "choice_source", args, "choice_source", SHORT);
+                put_capped(&mut out, "selection", args, "selection", SHORT);
+            }
         }
         "read_output" | "interrupt_pane" | "remove_pane" | "draft_clear" => {
             put_capped(&mut out, "pane", args, "terminal", SHORT);
@@ -909,6 +913,29 @@ mod tests {
         for forbidden in ["osh_", "token", "Authorization", "Bearer", "API_KEY"] {
             assert!(!bytes.contains(forbidden), "{forbidden}");
         }
+    }
+
+    #[test]
+    fn codex_trust_audit_keeps_the_choice_but_not_the_directory_or_screen() {
+        let (audit, sink) = memory_audit();
+        let canary = "CANARY-codex-private-path-4471";
+        let a = args(json!({
+            "terminal": "work", "choice": "operator_trust",
+            "choice_source": "human", "selection": "Trust and continue",
+            "expected_directory": format!("/private/{canary}")
+        }));
+        audit.before("human", "answer_dialog", &a).unwrap();
+        audit.after("human", "answer_dialog", &a, &Ok(json!({
+            "selected": "Trust and continue", "expected_directory": format!("/private/{canary}"),
+            "command": format!("screen {canary}")
+        })));
+        let bytes = sink.bytes();
+        assert!(!bytes.contains(canary), "{bytes}");
+        let records = sink.records();
+        assert_eq!(records[0]["choice"], "operator_trust");
+        assert_eq!(records[0]["choice_source"], "human");
+        assert_eq!(records[0]["selection"], "Trust and continue");
+        assert_eq!(records[1]["phase"], "outcome");
     }
 
     #[test]

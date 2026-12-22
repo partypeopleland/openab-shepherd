@@ -29,7 +29,7 @@ A client is not an attacker just because it is remote. A bot or an orchestrating
 
 1. **Authentication and attribution.** A bearer token per client, and an audit line for every state-changing call. These do not relax: the audit is how a trusted client stays accountable.
 2. **Launch shape.** What a client may start, and with which flags. This is the layer a trusted client widens, through grants the operator writes: `start` with a short `profiles` list (the operator's programs), `start:args` (flags appended to those programs, run with their credentials), and `start:arbitrary` with the server's `allow_arbitrary_command` (the caller's own program, never with a credential). Each is one more reason to read a clients file entry carefully, and none is on by default for a client or for the single token.
-3. **Correctness and trust-effect protections.** The blocked-pane guard, `answer_dialog`'s allow-once and deny-once choices, the input rules, the protected environment names, the pane cap and the rule that Shepherd never answers a dialog that grants trust (the Kiro trust-all warning, the Devin trust prompt). These keep a pane from receiving a wrong key whoever is calling, so a trusted client does not relax them.
+3. **Correctness and trust-effect protections.** The blocked-pane guard, `answer_dialog`'s allow-once and deny-once choices, the input rules, the protected environment names, the pane cap and the rule that a bot cannot answer a dialog that grants trust. Codex accepts a separate, explicit trust choice from a named human client with `dialog` and `attach:write`. The client ID, selected label and expected directory are required. These keep a pane from receiving a wrong key whoever is calling, so a trusted client does not relax them.
 
 The recipe for a trusted orchestrator, using only existing settings:
 
@@ -73,4 +73,4 @@ The phases once planned in #4 are non-goals as well: per-client pane ownership, 
 
 ## Freeze new screen dialects
 
-The per-agent dialog parsers in place today stay. No new screen-scraped dialect is added without a measured fixture and a version pin. Claude Code and Codex are planned and have documented permission hooks, which will be used instead of screen parsing.
+The per-agent dialog parsers in place today stay. No new screen-scraped dialect is added without a measured fixture and a version pin. Claude Code remains planned. The local Codex dialect targets measured 0.177.1 pickers and requires OSC 7501 to corroborate the dialog state.

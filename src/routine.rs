@@ -281,7 +281,7 @@ pub enum WatchEvent {
 pub fn finished_state_of(agent: Agent) -> State {
     match agent {
         Agent::OpenCode => State::Idle,
-        Agent::Kiro | Agent::Devin => State::Done,
+        Agent::Kiro | Agent::Devin | Agent::Codex => State::Done,
     }
 }
 
@@ -295,7 +295,7 @@ pub fn turn_finished(agent: Agent, info: &TerminalInfo) -> bool {
     };
     match agent {
         Agent::OpenCode => status.state == State::Idle && info.turn.is_some_and(|turn| turn > 0),
-        Agent::Kiro | Agent::Devin => status.state == State::Done,
+        Agent::Kiro | Agent::Devin | Agent::Codex => status.state == State::Done,
     }
 }
 

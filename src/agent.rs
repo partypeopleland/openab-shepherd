@@ -16,6 +16,8 @@ pub enum Agent {
     /// OpenCode's dialog is read by `opencode_dialog`, which has its own answer path
     /// in answer_dialog because the highlight is a colour, not text.
     OpenCode,
+    /// Codex's permission and startup pickers use a separate answer path.
+    Codex,
 }
 
 impl Agent {
@@ -24,6 +26,7 @@ impl Agent {
             "kiro" => Some(Self::Kiro),
             "devin" => Some(Self::Devin),
             "opencode" => Some(Self::OpenCode),
+            "codex" => Some(Self::Codex),
             _ => None,
         }
     }
@@ -33,6 +36,7 @@ impl Agent {
             Self::Kiro => "kiro",
             Self::Devin => "devin",
             Self::OpenCode => "opencode",
+            Self::Codex => "codex",
         }
     }
 
@@ -48,18 +52,18 @@ impl Agent {
             }),
             Self::Devin => devin_dialog::parse(screen),
             Self::OpenCode => Err(unmeasured(self)),
+            Self::Codex => Err("Codex uses its own picker parser".to_string()),
         }
     }
 
     /// Where `choice` sits in this agent's dialog: the option's position and the
-    /// label the dialog shows for it. None for OpenCode, whose dialog is answered
-    /// by its own path, so a caller of this generic path must refuse and send no keys.
+    /// label the dialog shows for it. OpenCode and Codex use separate answer paths.
     pub fn option(self, choice: Choice) -> Option<(usize, &'static str)> {
         match (self, choice) {
             (Self::Kiro, _) => Some((choice.index(), choice.label())),
             (Self::Devin, Choice::AllowOnce) => Some((INDEX_ALLOW, devin_dialog::OPTION_ALLOW)),
             (Self::Devin, Choice::DenyOnce) => Some((INDEX_DENY, devin_dialog::OPTION_DENY)),
-            (Self::OpenCode, _) => None,
+            (Self::OpenCode | Self::Codex, _) => None,
         }
     }
 }

@@ -6,8 +6,21 @@
           "choice": {
             "enum": [
               "allow_once",
-              "deny_once"
+              "deny_once",
+              "operator_trust"
             ],
+            "type": "string"
+          },
+          "choice_source": {
+            "description": "Required for operator_trust: the authenticated human client ID.",
+            "type": "string"
+          },
+          "expected_directory": {
+            "description": "Required for operator_trust: the directory covered by the trust decision as shown in read_output.",
+            "type": "string"
+          },
+          "selection": {
+            "description": "Required for operator_trust: the exact visible option label.",
             "type": "string"
           },
           "terminal": {
@@ -289,7 +302,8 @@
             "enum": [
               "kiro",
               "devin",
-              "opencode"
+              "opencode",
+              "codex"
             ],
             "type": "string"
           },

@@ -72,7 +72,7 @@ pub enum Scope {
     Remove,
     /// Watch a pane's stream as a viewer (issue #77). Reads only.
     Attach,
-    /// Type into a pane as a person, under the input lease (issue #77).
+    /// Human input authority, including explicitly sourced Codex trust choices.
     AttachWrite,
     /// Take the input lease from a person who holds it, and `draft_clear`
     /// (issue #77). A person's scope: the legacy token and bots do not get it.
@@ -291,6 +291,12 @@ pub fn authorize(caller: &Caller, tool: &str, args: &Args) -> Result<(), Denied>
             reason: format!("{tool} has no scope, so it is denied"),
         });
     };
+    if tool == "answer_dialog"
+        && args.get("choice").and_then(Value::as_str) == Some("operator_trust")
+        && !caller.has(Scope::AttachWrite)
+    {
+        return Err(Denied::scope(tool, Scope::AttachWrite));
+    }
     if tool != "start_pane" {
         return match needed.iter().find(|scope| !caller.has(**scope)) {
             None => Ok(()),
@@ -873,6 +879,29 @@ mod tests {
             let err = Clients::parse(&file_text(json!([client_json("x", SECRET_A, &[bad])])))
                 .unwrap_err();
             assert!(err.to_string().contains("unknown scope"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn codex_trust_answer_requires_dialog_and_human_write_authority() {
+        let request = args(json!({"terminal": "work", "choice": "operator_trust"}));
+        let operator = Caller::new(
+            "art",
+            [Scope::Dialog, Scope::AttachWrite],
+            ProfileAccess::Any,
+        );
+        assert!(authorize(&operator, "answer_dialog", &request).is_ok());
+        for (caller, scope) in [
+            (Caller::default_client(), Scope::AttachWrite),
+            (only(Scope::Dialog, &[]), Scope::AttachWrite),
+            (only(Scope::AttachWrite, &[]), Scope::Dialog),
+        ] {
+            assert_eq!(
+                authorize(&caller, "answer_dialog", &request)
+                    .unwrap_err()
+                    .scope,
+                Some(scope)
+            );
         }
     }
 

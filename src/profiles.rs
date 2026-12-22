@@ -148,7 +148,7 @@ impl Profile {
     /// profile's own `argv`.
     pub fn permission_args(&self) -> Vec<String> {
         match self.agent {
-            Agent::Kiro | Agent::OpenCode => Vec::new(),
+            Agent::Kiro | Agent::OpenCode | Agent::Codex => Vec::new(),
             Agent::Devin => vec![
                 "--permission-mode".to_string(),
                 self.permission_mode.devin_value().to_string(),
@@ -642,9 +642,16 @@ fn parse_profile(item: &Value, index: usize, keychain_ok: bool) -> Result<Profil
 
     let agent = match map.get("agent") {
         None => Agent::Kiro,
-        Some(Value::String(text)) => Agent::parse(text)
-            .ok_or_else(|| err(format!("{at}: agent must be kiro, devin or opencode")))?,
-        Some(_) => return Err(err(format!("{at}: agent must be kiro, devin or opencode"))),
+        Some(Value::String(text)) => Agent::parse(text).ok_or_else(|| {
+            err(format!(
+                "{at}: agent must be kiro, devin, opencode or codex"
+            ))
+        })?,
+        Some(_) => {
+            return Err(err(format!(
+                "{at}: agent must be kiro, devin, opencode or codex"
+            )))
+        }
     };
     let permission_mode = match map.get("permission_mode") {
         None => PermissionMode::Normal,
@@ -674,6 +681,11 @@ fn parse_profile(item: &Value, index: usize, keychain_ok: bool) -> Result<Profil
         (Agent::Kiro, PermissionMode::Bypass) if !allow_bypass => {
             return Err(err(format!(
                 "{at}: permission_mode bypass for kiro needs \"allow_bypass\": true"
+            )))
+        }
+        (Agent::Codex, PermissionMode::AcceptEdits | PermissionMode::Bypass) => {
+            return Err(err(format!(
+                "{at}: permission_mode must be normal for codex: set Codex approval policy in argv"
             )))
         }
         (Agent::OpenCode, PermissionMode::AcceptEdits | PermissionMode::Bypass) => {
@@ -1149,9 +1161,12 @@ mod tests {
         let cases = [
             (
                 json!({"agent": "open-code"}),
-                "agent must be kiro, devin or opencode",
+                "agent must be kiro, devin, opencode or codex",
             ),
-            (json!({"agent": 1}), "agent must be kiro, devin or opencode"),
+            (
+                json!({"agent": 1}),
+                "agent must be kiro, devin, opencode or codex",
+            ),
             (
                 json!({"agent": "opencode", "permission_mode": "accept-edits"}),
                 "permission_mode must be normal for opencode",

@@ -1201,7 +1201,7 @@ Everything not allowed is denied, and a tool with no scope mapping is denied.
 | `dialog` | `answer_dialog` |
 | `remove` | `remove_pane` |
 | `attach` | Watching a pane's stream as a viewer (reserved: the attach surface is not in this release) |
-| `attach:write` | Typing into a pane as a person, under the input lease (reserved, as `attach`) |
+| `attach:write` | Relaying an explicit human Codex trust choice (also needs `dialog`). Interactive attach is reserved |
 | `lease:preempt` | `draft_clear`; taking the input lease from a person who holds it (the second part is reserved, as `attach`) |
 | `routine` | `routine_create`, `routine_list`, `routine_update`, `routine_delete` |
 

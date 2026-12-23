@@ -244,7 +244,7 @@ pub struct RegisteredPane {
     pub pane_id: String,
     pub name: Option<String>,
     pub cwd: String,
-    /// The agent kind (`kiro`, `devin`, `opencode`), when a profile started
+    /// The agent kind (`kiro`, `devin`, `opencode`, `codex`), when a profile started
     /// the pane.
     pub agent: Option<String>,
     pub profile: Option<String>,

@@ -432,7 +432,8 @@ impl TerminalBackend for FakeBackend {
             }
         }
         check(&styled).map_err(|reason| BackendError::new(ErrorKind::ScreenRefused, reason))?;
-        self.state.lock().unwrap().keys.push(keys.to_vec());
+        let mut state = self.state.lock().unwrap();
+        state.keys.push(keys.to_vec());
         Ok(KeysResult {
             status: pane.status.map(|s| s.state),
             turn: pane.turn,

@@ -16,6 +16,8 @@ pub enum Agent {
     /// OpenCode's dialog is read by `opencode_dialog`, which has its own answer path
     /// in answer_dialog because the highlight is a colour, not text.
     OpenCode,
+    /// Codex uses a separate answer path for its measured shell picker so it never moves through the persistent-allow row.
+    Codex,
 }
 
 impl Agent {
@@ -24,6 +26,7 @@ impl Agent {
             "kiro" => Some(Self::Kiro),
             "devin" => Some(Self::Devin),
             "opencode" => Some(Self::OpenCode),
+            "codex" => Some(Self::Codex),
             _ => None,
         }
     }
@@ -33,6 +36,7 @@ impl Agent {
             Self::Kiro => "kiro",
             Self::Devin => "devin",
             Self::OpenCode => "opencode",
+            Self::Codex => "codex",
         }
     }
 
@@ -48,18 +52,18 @@ impl Agent {
             }),
             Self::Devin => devin_dialog::parse(screen),
             Self::OpenCode => Err(unmeasured(self)),
+            Self::Codex => Err(unmeasured(self)),
         }
     }
 
     /// Where `choice` sits in this agent's dialog: the option's position and the
-    /// label the dialog shows for it. None for OpenCode, whose dialog is answered
-    /// by its own path, so a caller of this generic path must refuse and send no keys.
+    /// label the dialog shows for it. OpenCode and Codex use separate answer paths.
     pub fn option(self, choice: Choice) -> Option<(usize, &'static str)> {
         match (self, choice) {
             (Self::Kiro, _) => Some((choice.index(), choice.label())),
             (Self::Devin, Choice::AllowOnce) => Some((INDEX_ALLOW, devin_dialog::OPTION_ALLOW)),
             (Self::Devin, Choice::DenyOnce) => Some((INDEX_DENY, devin_dialog::OPTION_DENY)),
-            (Self::OpenCode, _) => None,
+            (Self::OpenCode | Self::Codex, _) => None,
         }
     }
 }
@@ -67,7 +71,7 @@ impl Agent {
 /// The refusal for an agent the generic cursor-moving path does not serve.
 pub fn unmeasured(agent: Agent) -> String {
     format!(
-        "the {} permission dialog has no cursor to read from screen text, so the generic dialect does not apply",
+        "the {} permission dialog uses a separate answer path, so the generic dialect does not apply",
         agent.as_str()
     )
 }
@@ -147,7 +151,7 @@ mod tests {
         }
         let err = Agent::OpenCode.parse_dialog("Allow once\n").unwrap_err();
         assert!(
-            err.contains("opencode permission dialog has no cursor"),
+            err.contains("opencode permission dialog uses a separate answer path"),
             "{err}"
         );
     }
@@ -157,6 +161,7 @@ mod tests {
         assert_eq!(Agent::parse("kiro"), Some(Agent::Kiro));
         assert_eq!(Agent::parse("devin"), Some(Agent::Devin));
         assert_eq!(Agent::parse("opencode"), Some(Agent::OpenCode));
+        assert_eq!(Agent::parse("codex"), Some(Agent::Codex));
         for other in ["Devin", "OpenCode", "open-code", "", "devin "] {
             assert_eq!(Agent::parse(other), None, "{other}");
         }

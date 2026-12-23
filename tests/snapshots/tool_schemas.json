@@ -289,7 +289,8 @@
             "enum": [
               "kiro",
               "devin",
-              "opencode"
+              "opencode",
+              "codex"
             ],
             "type": "string"
           },

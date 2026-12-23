@@ -8,7 +8,7 @@ import json, os, re, stat, sys
 FILE_KEYS = {"allow_arbitrary_command", "profiles"}
 PROFILE_KEYS = {"name", "agent", "permission_mode", "allow_bypass", "argv",
                 "extra_args", "cwds", "env"}
-AGENTS = {"kiro", "devin", "opencode"}
+AGENTS = {"kiro", "devin", "opencode", "codex"}
 MODES = {"normal", "accept-edits", "bypass"}
 errors = []
 
@@ -67,7 +67,7 @@ def check(path):
         agent = p.get("agent", "kiro")
         mode = p.get("permission_mode", "normal")
         if agent not in AGENTS:
-            bad(f"{at}: agent must be kiro, devin or opencode")
+            bad(f"{at}: agent must be kiro, devin, opencode or codex")
         if mode not in MODES:
             bad(f"{at}: permission_mode must be normal, accept-edits or bypass")
         runs_oc = any("opencode" in a.lower() for a in allargs)
@@ -76,8 +76,8 @@ def check(path):
                 la = a.lower()
                 if "--auto" in la or "autoaccept" in la or "auto-accept" in la:
                     bad(f"{at}: argv/extra_args may not pass {a} for opencode (auto-approve refused)")
-        if agent == "opencode" and mode != "normal":
-            bad(f"{at}: permission_mode must be normal for opencode")
+        if agent in ("opencode", "codex") and mode != "normal":
+            bad(f"{at}: permission_mode must be normal for {agent}")
         if agent == "devin":
             if any(a == "--permission-mode" or a.startswith("--permission-mode=") for a in allargs):
                 bad(f"{at}: --permission-mode may not be in argv/extra_args for devin")

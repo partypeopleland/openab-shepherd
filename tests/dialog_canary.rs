@@ -4,7 +4,7 @@
 //! reach the same verdict as the real parser the server ships: if the two could disagree, the
 //! canary would prove nothing. No server starts and no agent runs.
 
-use openab_shepherd::{devin_dialog, dialog, opencode_dialog};
+use openab_shepherd::{codex_dialog, devin_dialog, dialog, opencode_dialog};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -17,9 +17,13 @@ fn checker() -> PathBuf {
 }
 
 fn fixture(agent: &str) -> PathBuf {
-    root().join(format!(
-        "tests/fixtures/replay/{agent}/03-permission-dialog.screen.txt"
-    ))
+    if agent == "codex" {
+        root().join("tests/fixtures/codex-0.177.1/03-permission-dialog.screen.txt")
+    } else {
+        root().join(format!(
+            "tests/fixtures/replay/{agent}/03-permission-dialog.screen.txt"
+        ))
+    }
 }
 
 fn read(path: &Path) -> String {
@@ -47,6 +51,7 @@ fn parser_accepts(agent: &str, screen: &str) -> bool {
         "kiro" => dialog::parse(screen).is_ok(),
         "devin" => devin_dialog::parse(screen).is_ok(),
         "opencode" => opencode_dialog::parse(screen).is_ok(),
+        "codex" => codex_dialog::parse(screen).is_ok(),
         other => panic!("unknown agent {other}"),
     }
 }
@@ -88,6 +93,7 @@ fn recorded() -> Vec<(&'static str, String, &'static str)> {
         ("kiro", read(&fixture("kiro")), "replay_marker.txt"),
         ("opencode", read(&fixture("opencode")), "replay_marker.txt"),
         ("devin", devin_screen(), "canary_marker.txt"),
+        ("codex", read(&fixture("codex")), "canary_marker.txt"),
     ]
 }
 
@@ -104,11 +110,23 @@ fn the_check_accepts_the_recorded_dialog_of_each_agent_and_so_does_the_parser() 
     }
 }
 
+#[test]
+fn codex_canary_accepts_a_different_scratch_path() {
+    let live = read(&fixture("codex")).replace(
+        "/test/codex-fixture/canary_marker.txt",
+        "/tmp/live-canary-123/canary_marker.txt",
+    );
+    assert!(parser_accepts("codex", &live));
+    let (ok, text) = check("codex", &live, Some("canary_marker.txt"), "live-path");
+    assert!(ok, "Codex canary rejected a live scratch path: {text}");
+}
+
 /// Each agent's recorded screen with one deliberate change.
 fn broken() -> Vec<(&'static str, &'static str, String)> {
     let kiro = read(&fixture("kiro"));
     let opencode = read(&fixture("opencode"));
     let devin = devin_screen();
+    let codex = read(&fixture("codex"));
     let without = |text: &str, needle: &str| {
         text.lines()
             .filter(|l| !l.contains(needle))
@@ -149,6 +167,29 @@ fn broken() -> Vec<(&'static str, &'static str, String)> {
             "opencode",
             "the command marker changed",
             opencode.replace("\u{2503}  $ touch", "\u{2503}  > touch"),
+        ),
+        (
+            "codex",
+            "extra command",
+            codex.replace(
+                "  $ touch /test/codex-fixture/canary_marker.txt",
+                "  $ /bin/true\n  $ touch /test/codex-fixture/canary_marker.txt",
+            ),
+        ),
+        (
+            "codex",
+            "missing option gap",
+            codex.replace("\n\n\n› 1. Yes", "\n› 1. Yes"),
+        ),
+        (
+            "codex",
+            "fake allow shortcut",
+            codex.replace("Yes, proceed (y)", "Yes, proceed (always)"),
+        ),
+        (
+            "codex",
+            "missing footer",
+            codex.replace("Press enter to confirm or esc to cancel", ""),
         ),
         (
             "devin",
@@ -201,6 +242,10 @@ fn the_check_agrees_with_the_parser_on_screens_without_a_dialog() {
             read(&root().join("tests/fixtures/replay/opencode/01-startup.screen.txt")),
         ),
         ("devin", String::from("Welcome to Devin\n\n> \n")),
+        (
+            "codex",
+            String::from("OpenAI Codex (v0.177.1)\n\n› Ask Codex to do anything\n"),
+        ),
     ];
     for (agent, screen) in startup {
         assert!(!parser_accepts(agent, &screen), "{agent}");
@@ -233,6 +278,7 @@ fn the_login_check_flags_a_login_prompt_and_no_recorded_screen() {
         "You are not logged in\n",
         "Open this URL to log in: https://example.com/device\n",
         "Please log in with your account\n",
+        "Run codex login to authenticate\n",
     ]
     .iter()
     .enumerate()
@@ -244,6 +290,7 @@ fn the_login_check_flags_a_login_prompt_and_no_recorded_screen() {
         read(&fixture("kiro")),
         read(&fixture("opencode")),
         devin_screen(),
+        read(&fixture("codex")),
     ];
     for agent in ["kiro", "opencode"] {
         for name in ["01-startup", "02-turn"] {

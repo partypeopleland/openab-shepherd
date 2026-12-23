@@ -12,7 +12,7 @@ maintainer has run it against Kiro and pasted the result (see [Results](#results
 
 ## What it does
 
-For `kiro`, `devin` or `opencode` (one per run):
+For `kiro`, `devin`, `opencode` or `codex` (one per run):
 
 1. Checks that the agent can authenticate, **without ever logging in**. If it cannot, the script
    prints a `SKIP` line (counted in the summary), starts nothing and sends no prompt.
@@ -29,11 +29,9 @@ For `kiro`, `devin` or `opencode` (one per run):
    tool and its command line, the options in order. Account names, paths, banners and the model's own
    wording differ from run to run, so it never compares bytes. The check is
    [`dialog-canary-check.py`](dialog-canary-check.py). For Kiro and OpenCode the reference is the
-   committed fixture `tests/fixtures/replay/<agent>/03-permission-dialog.screen.txt`; Devin has no
+   committed fixture `tests/fixtures/replay/<agent>/03-permission-dialog.screen.txt` (Codex uses `tests/fixtures/codex-0.177.1/`); Devin has no
    fixture file, so the layout `src/devin_dialog.rs` defines is the reference.
-7. Calls `answer_dialog deny_once` and requires success. This goes through the production parser, so
-   the script and the shipped rule cannot disagree about what a dialog is. (For OpenCode the dialect
-   presses Esc; the tool does that.) It then requires that the marker file **does not exist**.
+7. Calls `answer_dialog deny_once`. Kiro, Devin and OpenCode require success through the production parser. Codex requires refusal because its deny key has not been measured; its committed fixture is checked against the production parser by `tests/dialog_canary.rs`. The marker file must **not exist**.
 8. Always calls `remove_pane`, stops the holder and deletes its throwaway directories.
 
 On a failure it prints a **drift report**: the installed version, the pinned version and the last 30
@@ -46,6 +44,7 @@ lines of the screen (`seen`). Read it before pasting it anywhere: it is a real s
 | `kiro` | 1 | `KIRO_API_KEY` set in the shell you run it from. The script checks that it is set (the value is never printed or put on a command line) and that `kiro-cli whoami` accepts it in a throwaway `HOME`. The profile hands it to the pane by `env:KIRO_API_KEY`. No browser login is needed. |
 | `devin` | 1 | Your own login (`devin auth status` says `Logged in`) and a directory Devin already trusts: do README step D0 once for a directory and pass it as `CANARY_DEVIN_CWD`. Without it Devin asks to trust the throwaway directory and the script reports a `SKIP`. The default image does not contain Devin. |
 | `opencode` | 1 | Your own provider login and a default model (`opencode auth list` shows a provider). The script writes an `opencode.jsonc` with ask rules for shell and edit into its throwaway directory. |
+| `codex` | 1 | Your own login (`codex login status` succeeds). The profile starts Codex 0.177.1 with `--ask-for-approval on-request --sandbox read-only` so the marker write should ask. The running CLI must emit OSC 7501 `blocked` with kind `permission`; without that status this canary cannot pass and Shepherd will not answer the picker. |
 
 The agent sometimes adds a follow-up command of its own; the script never answers it, and it
 removes the pane at the end.
@@ -66,6 +65,7 @@ cd docs/operator-e2e
 export KIRO_API_KEY=...        # from your own secret store; kiro only
 bash dialog-canary.sh kiro     2>&1 | tee /tmp/dialog-canary-kiro.out
 bash dialog-canary.sh opencode 2>&1 | tee /tmp/dialog-canary-opencode.out
+bash dialog-canary.sh codex    2>&1 | tee /tmp/dialog-canary-codex.out
 CANARY_DEVIN_CWD=/path/to/a/directory/devin/trusts \
   bash dialog-canary.sh devin  2>&1 | tee /tmp/dialog-canary-devin.out
 ```
@@ -98,10 +98,12 @@ screen with `record-replay-fixture.sh`, fix the dialect module, and run the scri
 
 ## Self-check without a server
 
-`cargo test --test dialog_canary` runs the structural check on the committed fixtures: it accepts
-each agent's recorded dialog, rejects a copy with the title suffix changed or an option removed, and
-requires the real parser to reach the same verdict on every screen. `cargo test --test
+`cargo test --test dialog_canary` runs the structural check on the committed fixtures: for Kiro,
+Devin and OpenCode it accepts the recorded dialog, rejects a changed copy, and requires the real
+parser to reach the same verdict. It also checks that Codex's shell fixture is accepted and a
+second `$ ` command is rejected. `cargo test --test
 operator_e2e_docs` checks that the script parses and that this runbook and the README list it.
+The Codex 0.177.1 fixture is the sanitized live PTY capture in `tests/fixtures/codex-0.177.1/`; the parser and canary parity tests check it.
 
 ## Results for the issue
 

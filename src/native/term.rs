@@ -669,6 +669,13 @@ mod tests {
     }
 
     #[test]
+    fn styled_and_plain_screen_match_for_wide_characters() {
+        let mut emu = Emulator::new();
+        emu.process("  Reason: 允許中文測試\r\n  $ /bin/true".as_bytes());
+        assert_eq!(emu.styled_screen().text(), emu.screen_text());
+    }
+
+    #[test]
     fn screen_text_is_trimmed() {
         let mut emu = Emulator::new();
         emu.process(b"a   \r\n  b  \r\n\r\n");

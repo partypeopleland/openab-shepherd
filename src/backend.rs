@@ -582,15 +582,25 @@ impl StyledScreen {
 /// A row's text: a cell with no text of its own is a blank, except the second
 /// column of a wide character, which adds nothing.
 pub fn row_text(row: &[StyledCell]) -> String {
-    row.iter()
-        .map(|cell| {
+    use unicode_width::UnicodeWidthStr;
+
+    let mut out = String::new();
+    let mut wide_tail = false;
+    for cell in row {
+        if wide_tail {
+            wide_tail = false;
             if cell.text.is_empty() {
-                " "
-            } else {
-                cell.text.as_str()
+                continue;
             }
-        })
-        .collect()
+        }
+        if cell.text.is_empty() {
+            out.push(' ');
+        } else {
+            out.push_str(&cell.text);
+            wide_tail = UnicodeWidthStr::width(cell.text.as_str()) == 2;
+        }
+    }
+    out
 }
 
 /// A check run on the styled screen in the same step as a key press. `Err`
@@ -658,6 +668,23 @@ pub trait TerminalBackend: Send + Sync {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn row_text_omits_the_empty_trailing_cell_of_a_wide_character() {
+        let cell = |text: &str| StyledCell {
+            text: text.to_string(),
+            fg: Color::Default,
+            bg: Color::Default,
+            reverse: false,
+        };
+        assert_eq!(
+            row_text(&[cell("中"), cell(""), cell("文"), cell(""), cell("X")]),
+            "中文X"
+        );
+        assert_eq!(row_text(&[cell("A"), cell(""), cell("B")]), "A B");
+    }
+
     use super::{dialog_kind, is_pasted_unsubmitted, pasted_unsubmitted, ErrorKind};
 
     #[test]

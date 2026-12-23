@@ -23,6 +23,7 @@ use crate::backend::{
     dialog_kind, status_json, BackendError, ErrorKind, InputGuard, Key, KeysResult, RunSpec, State,
     StopHow, StyledScreen, TerminalBackend, TerminalInfo, TerminalRef, WaitReason, WaitResult,
 };
+use crate::codex_dialog;
 use crate::devin_dialog;
 use crate::dialog::Choice;
 use crate::input::{validate_input, validate_name};
@@ -1355,14 +1356,14 @@ pub fn definitions() -> Value {
     json!([
         {
             "name": "start_pane",
-            "description": "Start a program in a new pane. Give profile: the name of one of the operator's launch profiles (list_panes lists them with the directories each allows); the profile fixes the program, its arguments and its environment. cwd, when given, must be one of the profile's directories or below one (after resolving symlinks); without it the profile's first directory is used. argv (a program and its arguments) or line (a shell line run by sh -c) instead of profile work only when the operator allows arbitrary commands (list_panes: allow_arbitrary_command), and such a pane never gets a profile's environment. With argv or line, agent (kiro, devin or opencode) says which agent the pane runs, so answer_dialog and the agent's other guards apply to it; it is the caller's claim, recorded in the audit and not checked against the program. A pane without a profile has no routine, no dynamic routines and no permission_mode. With profile, extra_args (call-level flags, needs the start:args scope) are appended after the profile's arguments. Later calls address the pane by its name: give one, or Shepherd picks one (pane-<hex>) and returns it. Returns the pane (name, live, status, reported, turn, status_ms, exit_code, argv, cwd). Input is trimmed and limited to 4096 bytes per field. Control characters (except TAB) are refused, not removed.",
+            "description": "Start a program in a new pane. Give profile: the name of one of the operator's launch profiles (list_panes lists them with the directories each allows); the profile fixes the program, its arguments and its environment. cwd, when given, must be one of the profile's directories or below one (after resolving symlinks); without it the profile's first directory is used. argv (a program and its arguments) or line (a shell line run by sh -c) instead of profile work only when the operator allows arbitrary commands (list_panes: allow_arbitrary_command), and such a pane never gets a profile's environment. With argv or line, agent (kiro, devin, opencode or codex) says which agent the pane runs, so answer_dialog and the agent's other guards apply to it; it is the caller's claim, recorded in the audit and not checked against the program. A pane without a profile has no routine, no dynamic routines and no permission_mode. With profile, extra_args (call-level flags, needs the start:args scope) are appended after the profile's arguments. Later calls address the pane by its name: give one, or Shepherd picks one (pane-<hex>) and returns it. Returns the pane (name, live, status, reported, turn, status_ms, exit_code, argv, cwd). Input is trimmed and limited to 4096 bytes per field. Control characters (except TAB) are refused, not removed.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "profile": {"type": "string", "description": "Launch profile name, as list_panes shows it."},
                     "argv": {"type": "array", "items": {"type": "string"}, "description": "Program and arguments; non-empty. Only when arbitrary commands are allowed."},
                     "line": {"type": "string", "description": "Shell line run by sh -c. Only when arbitrary commands are allowed."},
-                    "agent": {"type": "string", "enum": ["kiro", "devin", "opencode"], "description": "With argv or line only (refused with profile, which fixes its agent): the agent the program is. Optional; without it the pane has no agent and answer_dialog refuses it."},
+                    "agent": {"type": "string", "enum": ["kiro", "devin", "opencode", "codex"], "description": "With argv or line only (refused with profile, which fixes its agent): the agent the program is. Optional; without it the pane has no agent and answer_dialog refuses it."},
                     "extra_args": {"type": "array", "items": {"type": "string"}, "description": "With profile only: call-level flags appended after the profile's own arguments (never before them, never replacing one). Needs the start:args scope. Each element follows the input rules; the profile's argv and extra_args together stay within 256 elements; an agent's refused flags (OpenCode auto-approve, Devin --permission-mode and --respect-workspace-trust) are refused here too. They run with the profile's credentials, so do not put a secret in them. Not the profile file's extra_args key, which the operator fixes. An older server ignores this field: read the argv in the returned pane to see what ran."},
                     "cwd": {"type": "string", "description": "Working directory (absolute)."},
                     "env": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Extra environment variables for an argv or line pane only (refused with profile): at most 32, names [A-Z_][A-Z0-9_]*, values under the same input rules (empty allowed; leading and trailing whitespace is trimmed). A backend may refuse protected names (the native backend refuses HOME, PATH, USER, LANG, TERM and DYLD_*/LD_*); a backend without per-run environments returns unsupported."},
@@ -1405,7 +1406,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "wait_status",
-            "description": "Wait until a pane stops working, or check in after timeout seconds. Branch on outcome: done (the turn finished; for an opencode pane, idle after a turn, since OpenCode reports no done), blocked (waiting on a dialog; kind says which, for example permission), timeout (a check-in: still running), exited (the program ended), cancelled (the pane went idle after answer_dialog denied or cancelled its dialog; a Devin cancel returns to idle, not done), or other (any other status or reason; read status). turn_complete is true only for done and exited; a blocked pane has not completed its turn even though its turn number advanced. A program that never reports status counts as working until it exits.",
+            "description": "Wait until a pane stops working, or check in after timeout seconds. Branch on outcome: done (the turn finished; for an opencode pane, idle after a turn, since OpenCode reports no done), blocked (waiting on a dialog; kind says which, for example permission), timeout (a check-in: still running), exited (the program ended), cancelled (the pane went idle after answer_dialog denied or cancelled its dialog; a Devin cancel returns to idle), or other (any other status or reason; read status). turn_complete is true only for done and exited; a blocked pane has not completed its turn even though its turn number advanced. A program that never reports status counts as working until it exits.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1437,7 +1438,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "answer_dialog",
-            "description": "Answer a permission dialog in a pane that is blocked with kind permission: allow_once or deny_once. Rule-creating options are not offered. The tool reads the screen, waiting up to 3 s (re-reading every 200 ms) for the dialog to render, because kiro-cli reports blocked before it draws the dialog; between reads it checks the pane is still blocked with kind permission in the same turn, and if the dialog never renders it refuses without sending anything. It then moves the cursor with up/down keys, reads the screen again until the cursor is confirmed on the chosen option, checks again that the pane is still blocked with kind permission in the same turn, and only then presses Enter. On any mismatch it sends nothing more and returns what it saw. Other Shepherd calls that type into the same pane wait until it finishes. A person at the terminal or another client of the terminal backend can still act between the last check and Enter when the terminal backend has no conditional key press; the native backend checks the status and presses Enter in one step. The dialog is parsed from screen text. The dialect is the pane's agent, set by the launch profile that started it: kiro (measured on kiro-cli 3.3.0 V3 for shell, fs_write, mcp and web_fetch permission dialogs; shell also on 3.1.0) or devin (Devin CLI 3000.12.43 and 3000.12.57 shell command dialogs; Devin never selects Bypass mode, and a highlight that does not land on the choice sends Esc, which cancels, then refuses); opencode (OpenCode v2.2.7): deny_once sends Esc, which cancels like Reject, after the pane is blocked with kind permission and the screen shows the whole expected dialog; allow_once presses Enter only when the styled screen, read in the same step as the key, shows Allow once with a background that differs from both other options while those two share one background, compared as palette-or-truecolor values so it works with either (otherwise it is refused with no keys sent), and Always allow is never selected. A pane not started from a profile by this server is refused with no keys sent. Follow with wait_status.",
+            "description": "Answer a permission dialog in a pane that is blocked with kind permission: allow_once or deny_once. Rule-creating options are not offered. The tool reads the screen, waiting up to 3 s (re-reading every 200 ms) for the dialog to render, because kiro-cli reports blocked before it draws the dialog; between reads it checks the pane is still blocked with kind permission in the same turn, and if the dialog never renders it refuses without sending anything. It then moves the cursor with up/down keys, reads the screen again until the cursor is confirmed on the chosen option, checks again that the pane is still blocked with kind permission in the same turn, and only then presses Enter. On any mismatch it sends nothing more and returns what it saw. Other Shepherd calls that type into the same pane wait until it finishes. A person at the terminal or another client of the terminal backend can still act between the last check and Enter when the terminal backend has no conditional key press; the native backend checks the status and presses Enter in one step. The dialog is parsed from screen text. The dialect is the pane's agent, set by the launch profile that started it: kiro (measured on kiro-cli 3.3.0 V3 for shell, fs_write, mcp and web_fetch permission dialogs; shell also on 3.1.0) or devin (Devin CLI 3000.12.43 and 3000.12.57 shell command dialogs; Devin never selects Bypass mode, and a highlight that does not land on the choice sends Esc, which cancels, then refuses); opencode (OpenCode v2.2.7): deny_once sends Esc, which cancels like Reject, after the pane is blocked with kind permission and the screen shows the whole expected dialog; allow_once presses Enter only when the styled screen, read in the same step as the key, shows Allow once with a background that differs from both other options while those two share one background, compared as palette-or-truecolor values so it works with either (otherwise it is refused with no keys sent), and Always allow is never selected. Codex CLI 0.177.1: allow_once confirms only the measured shell picker when its default option is selected; deny_once and folder access, update, edit and grant pickers require the operator to answer at the pane. Follow with wait_status.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1684,17 +1685,16 @@ fn start_pane(sh: &Shepherd, args: &Args) -> Result<Value, ToolError> {
     Ok(info.to_json())
 }
 
-/// `agent`: one of the three agent names, or absent (`null` counts as absent).
-/// An unknown value is refused, naming the three.
+/// `agent`: a supported agent name or absent (`null` counts as absent).
 fn declared_agent(args: &Args) -> Result<Option<Agent>, ToolError> {
     match args.get("agent") {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(name)) => Agent::parse(name).map(Some).ok_or_else(|| {
-            "agent must be one of kiro, devin or opencode"
+            "agent must be one of kiro, devin, opencode or codex"
                 .to_string()
                 .into()
         }),
-        Some(_) => Err("agent must be one of kiro, devin or opencode"
+        Some(_) => Err("agent must be one of kiro, devin, opencode or codex"
             .to_string()
             .into()),
     }
@@ -2157,8 +2157,9 @@ fn send_text_inner(
     }
     match sh.backend.send(&pane, text, &guard) {
         Ok(sent) => {
-            // A new OpenCode turn must not inherit a deny from an earlier one.
-            if sent.started != Some(false) && sh.agent_of(terminal) == Some(Agent::OpenCode) {
+            // A new turn must not inherit a deny from an earlier one.
+            if sent.started != Some(false) && matches!(sh.agent_of(terminal), Some(Agent::OpenCode))
+            {
                 sh.clear_answer(terminal);
             }
             Ok(json!({
@@ -2875,6 +2876,58 @@ fn unsupported(op: &str) -> ToolError {
     )
 }
 
+/// Wait for a complete dialog while checking that the blocked pane stays in
+/// the same turn between reads. No key is sent during this wait.
+fn wait_for_dialog<T>(
+    sh: &Shepherd,
+    pane: &TerminalRef,
+    terminal: &str,
+    choice: Choice,
+    turn: u64,
+    status: Option<&Value>,
+    parser: (&str, impl Fn(&str) -> Result<T, String>),
+) -> Result<(T, String), ToolError> {
+    let (name, parse) = parser;
+    let mut screen = String::new();
+    let mut parse_error = String::new();
+    for attempt in 0..RENDER_READS {
+        if attempt > 0 {
+            thread::sleep(RENDER_POLL_INTERVAL);
+            let now = get_pane(sh, pane, terminal)?;
+            let changes = pane_changes(&now, turn);
+            if !changes.is_empty() {
+                return Err(refusal(
+                    terminal,
+                    choice,
+                    format!(
+                        "the pane changed while waiting for the dialog to render: {}",
+                        changes.join("; ")
+                    ),
+                    json!({"status": status_json(now.status.as_ref()), "turn_before": turn,
+                           "turn_now": now.turn, "screen": tail(&screen)}),
+                    &[],
+                ));
+            }
+        }
+        screen = read_screen(sh, pane, terminal)?;
+        match parse(&screen) {
+            Ok(dialog) => return Ok((dialog, screen)),
+            Err(err) => parse_error = err,
+        }
+    }
+    let mut seen = json!({"screen": tail(&screen)});
+    if let Some(status) = status {
+        seen["status"] = status.clone();
+    }
+    Err(refusal(
+        terminal,
+        choice,
+        format!("cannot parse the {name}: timed out waiting for the dialog to render ({RENDER_READS} reads over {} ms): {parse_error}", RENDER_WAIT.as_millis()),
+        seen,
+        &[],
+    ))
+}
+
 fn answer_dialog(sh: &Shepherd, args: &Args) -> Result<Value, ToolError> {
     let terminal = terminal_arg(args)?;
     let choice_text = required_str(args, "choice")?;
@@ -2935,6 +2988,9 @@ fn answer_dialog(sh: &Shepherd, args: &Args) -> Result<Value, ToolError> {
             &sent,
         ));
     };
+    if agent == Agent::Codex {
+        return answer_codex(sh, &terminal, &pane, choice, turn);
+    }
     // Every key goes to this dialog in this turn. A backend with conditional
     // keys enforces it; for one without, the checks below do (non-atomically).
     // OpenCode's dialog has its own path: the highlight is a colour that the
@@ -2970,56 +3026,16 @@ fn answer_dialog(sh: &Shepherd, args: &Args) -> Result<Value, ToolError> {
         key_guard: &key_guard,
     };
 
-    // 2. Parse the dialog from the screen, waiting for it to render. Between
-    // reads, check the pane is still blocked on a permission dialog in the same
-    // turn. Nothing is sent until the dialog parses.
-    let mut screen = String::new();
-    let mut parse_error = String::new();
-    let mut parsed = None;
-    for attempt in 0..RENDER_READS {
-        if attempt > 0 {
-            thread::sleep(RENDER_POLL_INTERVAL);
-            let now = get_pane(sh, &pane, &terminal)?;
-            let changes = pane_changes(&now, turn);
-            if !changes.is_empty() {
-                return Err(refusal(
-                    &terminal,
-                    choice,
-                    format!(
-                        "the pane changed while waiting for the dialog to render: {}",
-                        changes.join("; ")
-                    ),
-                    json!({
-                        "status": status_json(now.status.as_ref()),
-                        "turn_before": turn,
-                        "turn_now": now.turn,
-                        "screen": tail(&screen),
-                    }),
-                    &sent,
-                ));
-            }
-        }
-        screen = read_screen(sh, &pane, &terminal)?;
-        match agent.parse_dialog(&screen) {
-            Ok(found) => {
-                parsed = Some(found);
-                break;
-            }
-            Err(err) => parse_error = err,
-        }
-    }
-    let Some(first) = parsed else {
-        return Err(refusal(
-            &terminal,
-            choice,
-            format!(
-                "cannot parse the permission dialog: timed out waiting for the dialog to render ({RENDER_READS} reads over {} ms): {parse_error}",
-                RENDER_WAIT.as_millis()
-            ),
-            json!({"status": status, "screen": tail(&screen)}),
-            &sent,
-        ));
-    };
+    // 2. Wait for the complete permission dialog in this turn.
+    let (first, screen) = wait_for_dialog(
+        sh,
+        &pane,
+        &terminal,
+        choice,
+        turn,
+        Some(&status),
+        ("permission dialog", |screen| agent.parse_dialog(screen)),
+    )?;
 
     // 3. Move the cursor. Kiro: all the moves at once, then one read. Devin:
     // one key at a time, each checked against the screen, never past the target.
@@ -3143,6 +3159,92 @@ fn answer_dialog(sh: &Shepherd, args: &Args) -> Result<Value, ToolError> {
     Ok(answer)
 }
 
+/// Codex uses a separate path because its measured shell picker has a
+/// persistent-allow row next to the default allow-once row. Only the measured
+/// default selection can be confirmed; other selections and unmeasured keys
+/// are refused without moving the cursor.
+fn answer_codex(
+    sh: &Shepherd,
+    terminal: &str,
+    pane: &TerminalRef,
+    choice: Choice,
+    turn: u64,
+) -> Result<Value, ToolError> {
+    if choice == Choice::DenyOnce {
+        return Err(refusal(
+            terminal,
+            choice,
+            "Codex deny key has not been measured; answer at the terminal".to_string(),
+            json!({"status": "blocked"}),
+            &[],
+        ));
+    }
+    let (first, screen) = wait_for_dialog(
+        sh,
+        pane,
+        terminal,
+        choice,
+        turn,
+        None,
+        ("Codex shell dialog", codex_dialog::parse),
+    )?;
+    if first.cursor != 0 {
+        return Err(refusal(
+            terminal,
+            choice,
+            "the Codex allow-once option is not selected".to_string(),
+            json!({"screen": tail(&screen)}),
+            &[],
+        ));
+    }
+    let guard = InputGuard {
+        refuse_when_blocked: false,
+        if_state: Some(State::Blocked),
+        if_kind: Some("permission".to_string()),
+        expect_turn: Some(turn),
+    };
+    let check = |styled: &StyledScreen| match codex_dialog::parse(&styled.text()) {
+        Ok(now) if now.cursor == 0 && now.same_prompt(&first) => Ok(()),
+        _ => Err("The Codex dialog or its selection changed".to_string()),
+    };
+    let result = match sh
+        .backend
+        .keys_if_screen(pane, &[Key::Enter], &guard, &check)
+    {
+        Ok(result) => result,
+        Err(err) if err.kind == ErrorKind::ScreenRefused => {
+            return Err(refusal(
+                terminal,
+                choice,
+                format!("The Codex dialog or its selection changed: {}", err.detail),
+                json!({"screen": tail(&screen)}),
+                &[],
+            ));
+        }
+        Err(err) if matches!(err.kind, ErrorKind::Unsupported(_)) => {
+            return Err(refusal(
+                terminal,
+                choice,
+                "the backend cannot verify the Codex screen and key together".to_string(),
+                json!({"screen": tail(&screen)}),
+                &[],
+            ));
+        }
+        Err(err) => return Err(backend_failure(Some(terminal), err)),
+    };
+    Ok(json!({
+        "terminal": terminal,
+        "agent": Agent::Codex.as_str(),
+        "choice": choice.as_str(),
+        "selected": first.options[0],
+        "title": codex_dialog::SHELL,
+        "command": first.command,
+        "options": first.options,
+        "moves": 0,
+        "keys_result": result.to_json(),
+    }))
+}
+
 /// OpenCode (v2.2.7). `deny_once` sends Esc, which cancels exactly like Reject
 /// (measured), once the pane is blocked on a permission dialog in this turn and
 /// the screen shows the whole expected dialog. `allow_once` presses Enter only
@@ -3159,55 +3261,15 @@ fn answer_opencode(
     conditional_keys: bool,
 ) -> Result<Value, ToolError> {
     let sent: Vec<Vec<String>> = Vec::new();
-    // Wait for the dialog text to render, checking between reads that the pane
-    // is still blocked on a permission dialog in this turn.
-    let mut screen = String::new();
-    let mut parse_error = String::new();
-    let mut parsed = None;
-    for attempt in 0..RENDER_READS {
-        if attempt > 0 {
-            thread::sleep(RENDER_POLL_INTERVAL);
-            let now = get_pane(sh, pane, terminal)?;
-            let changes = pane_changes(&now, turn);
-            if !changes.is_empty() {
-                return Err(refusal(
-                    terminal,
-                    choice,
-                    format!(
-                        "the pane changed while waiting for the dialog to render: {}",
-                        changes.join("; ")
-                    ),
-                    json!({
-                        "status": status_json(now.status.as_ref()),
-                        "turn_before": turn,
-                        "turn_now": now.turn,
-                        "screen": tail(&screen),
-                    }),
-                    &sent,
-                ));
-            }
-        }
-        screen = read_screen(sh, pane, terminal)?;
-        match opencode_dialog::parse(&screen) {
-            Ok(found) => {
-                parsed = Some(found);
-                break;
-            }
-            Err(err) => parse_error = err,
-        }
-    }
-    let Some(dialog) = parsed else {
-        return Err(refusal(
-            terminal,
-            choice,
-            format!(
-                "cannot parse the permission dialog: timed out waiting for the dialog to render ({RENDER_READS} reads over {} ms): {parse_error}",
-                RENDER_WAIT.as_millis()
-            ),
-            json!({"screen": tail(&screen)}),
-            &sent,
-        ));
-    };
+    let (dialog, screen) = wait_for_dialog(
+        sh,
+        pane,
+        terminal,
+        choice,
+        turn,
+        None,
+        ("permission dialog", opencode_dialog::parse),
+    )?;
     // Re-check, immediately before Esc, that the pane is still blocked on a
     // permission dialog in this turn. A backend with conditional keys also
     // enforces it with the key itself.
@@ -4891,6 +4953,134 @@ mod tests {
         state.screen = Some(crate::dialog::fixtures::dialog_on_allow());
     }
 
+    const CODEX_PICKER: &str =
+        include_str!("../tests/fixtures/codex-0.177.1/03-permission-dialog.screen.txt");
+    fn codex_picker_fake(kind: &str, screen: &str) -> (FakeBackend, Shepherd) {
+        let mut fake = FakeBackend::new(true);
+        fake.caps.conditional_keys = true;
+        fake.add_pane("work", State::Blocked, Some(kind));
+        {
+            let mut state = fake.state.lock().unwrap();
+            state.screen = Some(screen.to_string());
+            state.styled = Some(crate::opencode_dialog::fixtures::styled(screen, |_| None));
+        }
+        let sh = shepherd(&fake);
+        sh.assume_agent("work", Agent::Codex);
+        (fake, sh)
+    }
+
+    #[test]
+    fn codex_deny_refuses_without_a_measured_key() {
+        let (fake, sh) = codex_picker_fake("permission", CODEX_PICKER);
+        fake.state.lock().unwrap().screen = None;
+        let err = call(
+            &sh,
+            "answer_dialog",
+            &args(json!({
+                "terminal": "work", "choice": "deny_once"
+            })),
+        )
+        .unwrap_err();
+        assert_eq!(err.data["error"], "refused");
+        assert!(err.data["reason"]
+            .as_str()
+            .unwrap()
+            .contains("not been measured"));
+        assert!(key_names(&fake).is_empty());
+    }
+
+    #[test]
+    fn codex_allow_refuses_when_the_default_option_is_not_selected() {
+        let moved = CODEX_PICKER.replace("› 1.", "  1.").replace("  2.", "› 2.");
+        let (fake, sh) = codex_picker_fake("permission", &moved);
+        let err = call(
+            &sh,
+            "answer_dialog",
+            &args(json!({
+                "terminal": "work", "choice": "allow_once"
+            })),
+        )
+        .unwrap_err();
+        assert_eq!(err.data["error"], "refused");
+        assert!(key_names(&fake).is_empty());
+    }
+
+    #[test]
+    fn codex_screen_mismatch_uses_the_shared_refusal_contract() {
+        let (fake, sh) = codex_picker_fake("permission", CODEX_PICKER);
+        fake.state.lock().unwrap().styled = Some(crate::opencode_dialog::fixtures::styled(
+            &CODEX_PICKER.replace("› 1.", "  1.").replace("  2.", "› 2."),
+            |_| None,
+        ));
+        let err = call(
+            &sh,
+            "answer_dialog",
+            &args(json!({"terminal": "work", "choice": "allow_once"})),
+        )
+        .unwrap_err();
+        assert_eq!(err.data["error"], "refused");
+        assert_eq!(err.data["choice"], "allow_once");
+        assert!(err.data["reason"]
+            .as_str()
+            .unwrap()
+            .contains("selection changed"));
+        assert!(err.data["seen"]["screen"]
+            .as_str()
+            .unwrap()
+            .contains("Would you like"));
+        assert_eq!(err.data["keys_sent"], json!([]));
+        assert!(key_names(&fake).is_empty());
+    }
+
+    #[test]
+    fn codex_refuses_if_a_multiline_command_changes_before_enter() {
+        let multiline = CODEX_PICKER.replace(
+            "  $ touch /test/codex-fixture/canary_marker.txt",
+            "  $ printf '%s'\n  '/test/marker'",
+        );
+        let (fake, sh) = codex_picker_fake("permission", &multiline);
+        fake.state.lock().unwrap().styled = Some(crate::opencode_dialog::fixtures::styled(
+            &multiline.replace("'/test/marker'", "'/test/other'"),
+            |_| None,
+        ));
+        let err = call(
+            &sh,
+            "answer_dialog",
+            &args(json!({"terminal": "work", "choice": "allow_once"})),
+        )
+        .unwrap_err();
+        assert_eq!(err.data["error"], "refused");
+        assert!(key_names(&fake).is_empty());
+    }
+
+    #[test]
+    fn codex_wait_status_recognizes_measured_done_state() {
+        let (fake, sh) = codex_picker_fake("permission", CODEX_PICKER);
+        push_wait(&fake, wait_result(State::Done, Some(1)));
+        let out = wait_work(&sh);
+        assert_eq!(out["outcome"], "done");
+        assert_eq!(out["turn_complete"], true);
+    }
+
+    #[test]
+    fn codex_allow_checks_the_screen_and_sends_enter() {
+        let (fake, sh) = codex_picker_fake("permission", CODEX_PICKER);
+        let result = call(
+            &sh,
+            "answer_dialog",
+            &args(json!({
+                "terminal": "work", "choice": "allow_once"
+            })),
+        )
+        .unwrap();
+        assert_eq!(result["selected"], "Yes, proceed (y)");
+        assert_eq!(
+            result["command"],
+            "touch /test/codex-fixture/canary_marker.txt"
+        );
+        assert_eq!(key_names(&fake), [["enter"]]);
+    }
+
     #[test]
     fn a_declared_agent_gives_an_argv_pane_the_dialect_and_without_it_nothing_is_sent() {
         let answer = args(json!({"terminal": "work", "choice": "allow_once"}));
@@ -4943,16 +5133,19 @@ mod tests {
             ),
             (
                 json!({"argv": ["x"], "agent": "claude"}),
-                "kiro, devin or opencode",
+                "kiro, devin, opencode or codex",
             ),
             (
                 json!({"argv": ["x"], "agent": "Kiro"}),
-                "kiro, devin or opencode",
+                "kiro, devin, opencode or codex",
             ),
-            (json!({"line": "x", "agent": 7}), "kiro, devin or opencode"),
+            (
+                json!({"line": "x", "agent": 7}),
+                "kiro, devin, opencode or codex",
+            ),
             (
                 json!({"line": "x", "agent": ["kiro"]}),
-                "kiro, devin or opencode",
+                "kiro, devin, opencode or codex",
             ),
         ] {
             let err = call(&sh, "start_pane", &args(start.clone())).unwrap_err();

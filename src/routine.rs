@@ -281,7 +281,7 @@ pub enum WatchEvent {
 pub fn finished_state_of(agent: Agent) -> State {
     match agent {
         Agent::OpenCode => State::Idle,
-        Agent::Kiro | Agent::Devin => State::Done,
+        Agent::Kiro | Agent::Devin | Agent::Codex => State::Done,
     }
 }
 
@@ -295,7 +295,7 @@ pub fn turn_finished(agent: Agent, info: &TerminalInfo) -> bool {
     };
     match agent {
         Agent::OpenCode => status.state == State::Idle && info.turn.is_some_and(|turn| turn > 0),
-        Agent::Kiro | Agent::Devin => status.state == State::Done,
+        Agent::Kiro | Agent::Devin | Agent::Codex => status.state == State::Done,
     }
 }
 
@@ -666,6 +666,14 @@ mod tests {
     /// `t0` plus `secs` seconds.
     fn at(t0: Instant, secs: u64) -> Instant {
         t0 + Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn codex_measured_done_state_finishes_a_turn() {
+        assert_eq!(finished_state_of(Agent::Codex), State::Done);
+        assert!(turn_finished(Agent::Codex, &info(State::Done, Some(1))));
+        assert!(!turn_finished(Agent::Codex, &info(State::Working, Some(1))));
+        assert!(!turn_finished(Agent::Codex, &info(State::Idle, Some(1))));
     }
 
     #[test]

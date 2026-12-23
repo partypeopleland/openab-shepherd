@@ -1096,7 +1096,7 @@ fn the_dialog_canary_script_is_safe_and_reports() {
 fn the_files_the_dialog_canary_writes_are_accepted_by_the_real_loaders() {
     let base = std::env::temp_dir().join(format!("shepherd-doctest-canary-{}", std::process::id()));
     std::fs::create_dir_all(&base).unwrap();
-    for agent in ["kiro", "devin", "opencode"] {
+    for agent in ["kiro", "devin", "opencode", "codex"] {
         let (home, work) = (
             base.join(format!("shepherd-e2e-restart-doc-home-{agent}")),
             base.join(format!("shepherd-e2e-restart-doc-work-{agent}")),

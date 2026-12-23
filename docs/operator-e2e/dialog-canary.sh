@@ -2,14 +2,14 @@
 # Dialog drift canary (issue #65): does the permission dialog of the agent CLI you have installed
 # still parse with the rule Shepherd ships? One agent per run, ONE model prompt per run.
 #
-#   bash dialog-canary.sh kiro|devin|opencode
+#   bash dialog-canary.sh kiro|devin|opencode|codex
 #
 # It starts a real `openab-shepherd hold` on loopback with a throwaway token, a clients file
 # that grants only observe, read, control, start, dialog and remove, and one launch profile for
 # the agent. It sends one prompt that makes the agent try `touch <marker>` through its shell
 # tool, waits (bounded) for `blocked` with kind `permission`, reads the screen, and compares it
 # STRUCTURALLY with the recorded fixture (never byte for byte; see dialog-canary-check.py). Then
-# it answers `deny_once` through the production parser, requires success, and requires that the
+# it checks `deny_once` through the production parser (Codex safely refuses its unmeasured key), and requires that the
 # marker file does NOT exist. A refusal from `answer_dialog` is the drift: the script prints the
 # CLI version and the end of the screen (`seen`) as the report. It always removes the pane and
 # deletes its throwaway directories.
@@ -23,7 +23,7 @@
 #   2     start_pane, the first screen: no login prompt (a login prompt aborts the pane; SKIP)
 #   3     send_input (the one prompt), wait_status: blocked with kind permission
 #   4     read_output, dialog-canary-check.py: the structure of the dialog
-#   5     answer_dialog deny_once: success; the marker file is absent
+#   5     answer_dialog deny_once: success (Codex: expected refusal); the marker file is absent
 #   6     remove_pane
 #
 # The script never runs `kiro-cli login` or any login: a missing login is a SKIP. For Kiro it
@@ -75,6 +75,7 @@ c_fixture() {
   case "$1" in
     kiro) echo "$HERE/../../tests/fixtures/replay/kiro/03-permission-dialog.screen.txt" ;;
     opencode) echo "$HERE/../../tests/fixtures/replay/opencode/03-permission-dialog.screen.txt" ;;
+    codex) echo "$HERE/../../tests/fixtures/codex-0.177.1/03-permission-dialog.screen.txt" ;;
     *) echo "" ;;
   esac
 }
@@ -128,6 +129,7 @@ c_pin() {
     kiro) sed -n 's/^ARG KIRO_CLI_VERSION=\(.*\)$/\1/p' "$dockerfile" 2>/dev/null | head -1 ;;
     devin) sed -n 's/^ARG DEVIN_CLI_VERSION=\(.*\)$/\1/p' "$dockerfile" 2>/dev/null | head -1 ;;
     opencode) echo "2.2.7" ;;
+    codex) echo "0.177.1" ;;
   esac
 }
 
@@ -193,6 +195,14 @@ c_prereq() {
         return 1
       fi
       ;;
+    codex)
+      C_CLI="$(command -v codex || true)"
+      case "$C_CLI" in /*) ;; *) C_REASON="codex is not on PATH as an absolute path"; return 1 ;; esac
+      if ! c_bounded 30 "$C_CLI" login status >/dev/null 2>&1; then
+        C_REASON="codex is not logged in (run: codex login yourself; this script never does)"
+        return 1
+      fi
+      ;;
   esac
   return 0
 }
@@ -215,6 +225,9 @@ if agent == "kiro":
     profile["env"] = {"KIRO_API_KEY": "env:KIRO_API_KEY"}
 elif agent == "devin":
     profile["argv"] = [cli]
+    profile["permission_mode"] = "normal"
+elif agent == "codex":
+    profile["argv"] = [cli, "--ask-for-approval", "on-request", "--sandbox", "read-only"]
     profile["permission_mode"] = "normal"
 else:
     profile["argv"] = [cli, "--standalone"]
@@ -426,10 +439,10 @@ c_finish() {
   return 3
 }
 
-c_usage() { echo "usage: bash dialog-canary.sh kiro|devin|opencode" >&2; exit 2; }
+c_usage() { echo "usage: bash dialog-canary.sh kiro|devin|opencode|codex" >&2; exit 2; }
 
 c_main() {
-  case "$C_AGENT" in kiro|devin|opencode) ;; *) c_usage ;; esac
+  case "$C_AGENT" in kiro|devin|opencode|codex) ;; *) c_usage ;; esac
   local out rc state fixture seen_file
   fixture="$(c_fixture "$C_AGENT")"
   [ -x "$BIN" ] || r_die "no executable at $BIN (build it on the build host and copy it, see restart-survival.md)"
@@ -506,9 +519,16 @@ c_main() {
   # --- Step 5: deny_once through the production parser ------------------------------------
   c_marker_absent || r_check "the marker does not exist before the answer" false
   out="$(answer_dialog "$C_PANE" deny_once 2>/dev/null)"; rc=$?
-  r_check "answer_dialog deny_once succeeds (the shipped parser reads the dialog)" \
-    c_answered "$rc" "$(printf '%s' "$out" | c_py 'd.get("choice")')"
-  if [ "$rc" -ne 0 ]; then
+  if [ "$C_AGENT" = codex ]; then
+    r_check "Codex deny_once refuses its unmeasured key" \
+      test "$rc" -ne 0 -a "$(printf '%s' "$out" | c_py 'd.get("reason")')" = \
+        "Codex deny key has not been measured; answer at the terminal"
+    r_check "the marker file remains absent" c_stays "$C_WINDOW" c_marker_absent
+  else
+    r_check "answer_dialog deny_once succeeds (the shipped parser reads the dialog)" \
+      c_answered "$rc" "$(printf '%s' "$out" | c_py 'd.get("choice")')"
+  fi
+  if [ "$rc" -ne 0 ] && [ "$C_AGENT" != codex ]; then
     echo "canary: answer_dialog said: $(printf '%s' "$out" | c_py 'd.get("reason")')"
     seen_file="$R_WORK/seen.txt"
     printf '%s' "$out" | python3 -c 'import json, sys
@@ -520,7 +540,7 @@ except Exception:
     pass' > "$seen_file" 2>/dev/null
     [ -s "$seen_file" ] || cp "$C_SCREEN" "$seen_file"
     c_report "$seen_file"
-  else
+  elif [ "$rc" -eq 0 ]; then
     # The agent may go on (a retry, another tool); wait for it to settle, then look at the file.
     c_wait_state "$C_SETTLE_WAIT" >/dev/null
     r_check "the marker file does not exist after deny_once" c_stays "$C_WINDOW" c_marker_absent

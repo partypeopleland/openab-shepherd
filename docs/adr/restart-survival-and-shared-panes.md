@@ -68,7 +68,7 @@ Scopes added to #68: `attach`, `attach:write`, `lease:preempt`. Bots are simply 
 
 Moved to a later ADR, not an optional section here. Reasons: Orca's hook is Claude-only, held about 122 s, fails open to the agent's own dialog, and only observes for other agents; herdr has no approval engine ("status comes only from OSC 7501"). Neither makes hooks a prerequisite of R1 or R2. Nearly all of the earlier §5 existed to defend the hook channel from a pane, which §1 removes.
 
-- **Interim for R3:** Claude and Codex report OSC 7501 `blocked` where they emit it (to be recorded, issue 3), otherwise `approval_via: screen_unsupported`, and a human answers through attach.
+- **Interim for R3:** Codex 0.177.1 was observed emitting OSC 7501 `idle`, `working` and `blocked:permission` in a PTY capture; Claude remains to be recorded. Where a CLI does not emit matching status, Shepherd reports `approval_via: screen_unsupported`; a human answers at the terminal.
 - **Seam:** hooks are a second evidence source inside the same `write_guarded` check, front-only, holder unchanged. `answer_dialog` can later take an optional `approval_id`. A later ADR should copy Orca's shape: fail open to the agent's own dialog, per-request never blanket, one open prompt per pane, never return `updatedInput`.
 - **Not dropped:** a placeholder issue tracks it (Q5, issue 3), because the maintainer answered YES to Claude and Codex.
 

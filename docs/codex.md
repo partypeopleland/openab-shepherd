@@ -15,9 +15,8 @@ Set a launch profile with `agent: "codex"`, normal permission mode, and a
 measured Codex CLI version. The profile may use `--ask-for-approval on-request`
 and `--sandbox read-only`. `answer_dialog` requires `blocked` with the
 matching kind and a complete picker. The measured shell picker supports `allow_once` and `deny_once`.
-Codex folder access, edit and grant pickers are never confirmed through MCP;
-the operator answers those directly at the terminal. Update `deny_once` maps
-to the visible Skip option; its status kind has not yet been measured live.
+Codex folder access, edit, grant and update pickers are never confirmed through
+MCP; the operator answers those directly at the terminal.
 
 Run the [dialog canary](operator-e2e/dialog-canary.md) when changing the CLI
 version or integration.

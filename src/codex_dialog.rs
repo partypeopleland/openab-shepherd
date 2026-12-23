@@ -6,20 +6,17 @@ pub const CANCEL_LABEL: &str = "No, and tell Codex what to do differently";
 
 pub const SHELL: &str = "Would you like to run the following command?";
 pub const TRUST: &str = "Folder access";
-pub const UPDATE: &str = "Update available · ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Permission,
     Trust,
-    Update,
 }
 
 impl Kind {
     pub fn status_kind(self) -> &'static str {
         match self {
             Self::Permission | Self::Trust => "permission",
-            Self::Update => "question",
         }
     }
 }
@@ -35,14 +32,10 @@ pub struct CodexDialog {
 
 impl CodexDialog {
     pub fn target(&self, choice: Choice) -> Option<usize> {
-        let labels: &[&str] = match (self.kind, self.title.as_str(), choice) {
-            (Kind::Trust, _, _) | (Kind::Update, _, Choice::AllowOnce) => return None,
-            (Kind::Update, _, Choice::DenyOnce) => &["Skip"],
-            (_, _, Choice::AllowOnce) => &["Yes, proceed"],
-            (_, _, Choice::DenyOnce) => {
-                // Prefer a plain denial when the app server offers one.
-                &["No, continue without running it", CANCEL_LABEL]
-            }
+        let labels: &[&str] = match (self.kind, choice) {
+            (Kind::Trust, _) => return None,
+            (Kind::Permission, Choice::AllowOnce) => &["Yes, proceed"],
+            (Kind::Permission, Choice::DenyOnce) => &[CANCEL_LABEL],
         };
         labels.iter().find_map(|label| {
             let mut matches = self.options.iter().enumerate().filter(|(_, row)| {
@@ -64,6 +57,12 @@ impl CodexDialog {
             && self.subject == other.subject
             && self.options == other.options
     }
+
+    pub fn command(&self) -> Option<&str> {
+        self.subject
+            .lines()
+            .find_map(|line| line.strip_prefix("$ "))
+    }
 }
 
 /// Require the complete visible picker. Scrollback and partially drawn menus
@@ -77,14 +76,12 @@ fn parse_inner(screen: &str) -> Option<CodexDialog> {
     let footer = lines.pop()?.trim();
     let kind = match footer {
         "enter continue · esc back · ^c quit" => Kind::Trust,
-        "enter continue · esc skip" => Kind::Update,
         "Press enter to confirm or esc to cancel" => Kind::Permission,
         _ => return None,
     };
     let mut headings = lines.iter().enumerate().filter(|(_, line)| match kind {
         Kind::Permission => line.trim() == SHELL,
         Kind::Trust => line.trim() == TRUST,
-        Kind::Update => line.trim().starts_with(UPDATE),
     });
     let (heading, _) = headings.next()?;
     // A second heading could be text printed by the command. Never let it
@@ -158,16 +155,6 @@ fn parse_inner(screen: &str) -> Option<CodexDialog> {
             }
             String::new()
         }
-        Kind::Update => {
-            if options.len() != 3
-                || !options[0].starts_with("Update now (runs `")
-                || options[1] != "Skip"
-                || options[2] != "Skip until next version"
-            {
-                return None;
-            }
-            String::new()
-        }
     };
     Some(CodexDialog {
         kind,
@@ -185,16 +172,6 @@ fn option(line: &str) -> Option<(usize, bool, &str)> {
         .or_else(|| line.strip_prefix("  "))?;
     let (index, label) = row.split_once(". ")?;
     Some((index.parse().ok()?, selected, label))
-}
-
-#[cfg(test)]
-pub mod fixtures {
-    pub const SHELL_SCREEN: &str =
-        include_str!("../tests/fixtures/codex-0.177.1/03-permission-dialog.screen.txt");
-
-    pub fn shell_with_command(command: &str) -> String {
-        SHELL_SCREEN.replace("touch /test/codex-fixture/canary_marker.txt", command)
-    }
 }
 
 #[cfg(test)]
@@ -227,15 +204,6 @@ mod tests {
 
   enter continue · esc back · ^c quit";
 
-    const UPDATE_SCREEN: &str = "  Update available · 0.177.1 → 0.999.0
-  Release notes: https://github.com/openai/codex/releases/latest
-
-› 1. Update now (runs `npm install -g @openai/codex`)
-  2. Skip
-  3. Skip until next version
-
-  enter continue · esc skip";
-
     #[test]
     fn codex_shell_targets_are_independent_of_the_cursor() {
         let first = parse(SHELL_SCREEN).unwrap();
@@ -266,16 +234,13 @@ mod tests {
     }
 
     #[test]
-    fn codex_trust_requires_human_input_and_update_only_allows_skip() {
+    fn codex_trust_requires_human_input() {
         let trust = parse(TRUST_SCREEN).unwrap();
         assert_eq!(trust.kind, Kind::Trust);
         assert_eq!(trust.target(Choice::AllowOnce), None);
         assert_eq!(trust.target(Choice::DenyOnce), None);
         let parent = TRUST_SCREEN.replace("/test/empty", "/test/empty\n\n  Note: You’re in a subdirectory of a Git project. Trusting will apply to the repository root:\n  /test");
         assert_eq!(parse(&parent).unwrap().kind, Kind::Trust);
-        let update = parse(UPDATE_SCREEN).unwrap();
-        assert_eq!(update.target(Choice::AllowOnce), None);
-        assert_eq!(update.target(Choice::DenyOnce), Some(1));
     }
 
     #[test]

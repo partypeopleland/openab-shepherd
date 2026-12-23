@@ -521,7 +521,8 @@ c_main() {
   out="$(answer_dialog "$C_PANE" deny_once 2>/dev/null)"; rc=$?
   if [ "$C_AGENT" = codex ]; then
     r_check "Codex deny_once refuses its unmeasured key" \
-      test "$rc" -ne 0
+      test "$rc" -ne 0 -a "$(printf '%s' "$out" | c_py 'd.get("reason")')" = \
+        "Codex deny key has not been measured; answer at the terminal"
     r_check "the marker file remains absent" c_stays "$C_WINDOW" c_marker_absent
   else
     r_check "answer_dialog deny_once succeeds (the shipped parser reads the dialog)" \

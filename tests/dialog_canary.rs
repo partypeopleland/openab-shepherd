@@ -110,6 +110,17 @@ fn the_check_accepts_the_recorded_dialog_of_each_agent_and_so_does_the_parser() 
     }
 }
 
+#[test]
+fn codex_canary_accepts_a_different_scratch_path() {
+    let live = read(&fixture("codex")).replace(
+        "/test/codex-fixture/canary_marker.txt",
+        "/tmp/live-canary-123/canary_marker.txt",
+    );
+    assert!(parser_accepts("codex", &live));
+    let (ok, text) = check("codex", &live, Some("canary_marker.txt"), "live-path");
+    assert!(ok, "Codex canary rejected a live scratch path: {text}");
+}
+
 /// Each agent's recorded screen with one deliberate change.
 fn broken() -> Vec<(&'static str, &'static str, String)> {
     let kiro = read(&fixture("kiro"));

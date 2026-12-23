@@ -1406,7 +1406,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "wait_status",
-            "description": "Wait until a pane stops working, or check in after timeout seconds. Branch on outcome: done (the turn finished; for an opencode pane, idle after a turn, since OpenCode reports no done), blocked (waiting on a dialog; kind says which, for example permission), timeout (a check-in: still running), exited (the program ended), cancelled (the pane went idle after answer_dialog denied or cancelled its dialog; a Devin or Codex cancel returns to idle), or other (any other status or reason; read status). turn_complete is true only for done and exited; a blocked pane has not completed its turn even though its turn number advanced. A program that never reports status counts as working until it exits.",
+            "description": "Wait until a pane stops working, or check in after timeout seconds. Branch on outcome: done (the turn finished; for an opencode pane, idle after a turn, since OpenCode reports no done), blocked (waiting on a dialog; kind says which, for example permission), timeout (a check-in: still running), exited (the program ended), cancelled (the pane went idle after answer_dialog denied or cancelled its dialog; a Devin cancel returns to idle), or other (any other status or reason; read status). turn_complete is true only for done and exited; a blocked pane has not completed its turn even though its turn number advanced. A program that never reports status counts as working until it exits.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2158,8 +2158,7 @@ fn send_text_inner(
     match sh.backend.send(&pane, text, &guard) {
         Ok(sent) => {
             // A new turn must not inherit a deny from an earlier one.
-            if sent.started != Some(false)
-                && matches!(sh.agent_of(terminal), Some(Agent::OpenCode | Agent::Codex))
+            if sent.started != Some(false) && matches!(sh.agent_of(terminal), Some(Agent::OpenCode))
             {
                 sh.clear_answer(terminal);
             }
@@ -2877,6 +2876,58 @@ fn unsupported(op: &str) -> ToolError {
     )
 }
 
+/// Wait for a complete dialog while checking that the blocked pane stays in
+/// the same turn between reads. No key is sent during this wait.
+fn wait_for_dialog<T>(
+    sh: &Shepherd,
+    pane: &TerminalRef,
+    terminal: &str,
+    choice: Choice,
+    turn: u64,
+    name: &str,
+    status: Option<&Value>,
+    parse: impl Fn(&str) -> Result<T, String>,
+) -> Result<(T, String), ToolError> {
+    let mut screen = String::new();
+    let mut parse_error = String::new();
+    for attempt in 0..RENDER_READS {
+        if attempt > 0 {
+            thread::sleep(RENDER_POLL_INTERVAL);
+            let now = get_pane(sh, pane, terminal)?;
+            let changes = pane_changes(&now, turn);
+            if !changes.is_empty() {
+                return Err(refusal(
+                    terminal,
+                    choice,
+                    format!(
+                        "the pane changed while waiting for the dialog to render: {}",
+                        changes.join("; ")
+                    ),
+                    json!({"status": status_json(now.status.as_ref()), "turn_before": turn,
+                           "turn_now": now.turn, "screen": tail(&screen)}),
+                    &[],
+                ));
+            }
+        }
+        screen = read_screen(sh, pane, terminal)?;
+        match parse(&screen) {
+            Ok(dialog) => return Ok((dialog, screen)),
+            Err(err) => parse_error = err,
+        }
+    }
+    let mut seen = json!({"screen": tail(&screen)});
+    if let Some(status) = status {
+        seen["status"] = status.clone();
+    }
+    Err(refusal(
+        terminal,
+        choice,
+        format!("cannot parse the {name}: timed out waiting for the dialog to render ({RENDER_READS} reads over {} ms): {parse_error}", RENDER_WAIT.as_millis()),
+        seen,
+        &[],
+    ))
+}
+
 fn answer_dialog(sh: &Shepherd, args: &Args) -> Result<Value, ToolError> {
     let terminal = terminal_arg(args)?;
     let choice_text = required_str(args, "choice")?;
@@ -2975,56 +3026,17 @@ fn answer_dialog(sh: &Shepherd, args: &Args) -> Result<Value, ToolError> {
         key_guard: &key_guard,
     };
 
-    // 2. Parse the dialog from the screen, waiting for it to render. Between
-    // reads, check the pane is still blocked on a permission dialog in the same
-    // turn. Nothing is sent until the dialog parses.
-    let mut screen = String::new();
-    let mut parse_error = String::new();
-    let mut parsed = None;
-    for attempt in 0..RENDER_READS {
-        if attempt > 0 {
-            thread::sleep(RENDER_POLL_INTERVAL);
-            let now = get_pane(sh, &pane, &terminal)?;
-            let changes = pane_changes(&now, turn);
-            if !changes.is_empty() {
-                return Err(refusal(
-                    &terminal,
-                    choice,
-                    format!(
-                        "the pane changed while waiting for the dialog to render: {}",
-                        changes.join("; ")
-                    ),
-                    json!({
-                        "status": status_json(now.status.as_ref()),
-                        "turn_before": turn,
-                        "turn_now": now.turn,
-                        "screen": tail(&screen),
-                    }),
-                    &sent,
-                ));
-            }
-        }
-        screen = read_screen(sh, &pane, &terminal)?;
-        match agent.parse_dialog(&screen) {
-            Ok(found) => {
-                parsed = Some(found);
-                break;
-            }
-            Err(err) => parse_error = err,
-        }
-    }
-    let Some(first) = parsed else {
-        return Err(refusal(
-            &terminal,
-            choice,
-            format!(
-                "cannot parse the permission dialog: timed out waiting for the dialog to render ({RENDER_READS} reads over {} ms): {parse_error}",
-                RENDER_WAIT.as_millis()
-            ),
-            json!({"status": status, "screen": tail(&screen)}),
-            &sent,
-        ));
-    };
+    // 2. Wait for the complete permission dialog in this turn.
+    let (first, screen) = wait_for_dialog(
+        sh,
+        &pane,
+        &terminal,
+        choice,
+        turn,
+        "permission dialog",
+        Some(&status),
+        |screen| agent.parse_dialog(screen),
+    )?;
 
     // 3. Move the cursor. Kiro: all the moves at once, then one read. Devin:
     // one key at a time, each checked against the screen, never past the target.
@@ -3159,55 +3171,25 @@ fn answer_codex(
     choice: Choice,
     turn: u64,
 ) -> Result<Value, ToolError> {
-    let mut screen = String::new();
-    let mut parse_error = String::new();
-    let mut first = None;
-    for attempt in 0..RENDER_READS {
-        if attempt > 0 {
-            thread::sleep(RENDER_POLL_INTERVAL);
-            let now = get_pane(sh, pane, terminal)?;
-            let changes = pane_changes(&now, turn);
-            if !changes.is_empty() {
-                return Err(refusal(
-                    terminal,
-                    choice,
-                    format!(
-                        "the pane changed while waiting for the dialog to render: {}",
-                        changes.join("; ")
-                    ),
-                    json!({"status": status_json(now.status.as_ref()), "turn_before": turn,
-                           "turn_now": now.turn, "screen": tail(&screen)}),
-                    &[],
-                ));
-            }
-        }
-        screen = read_screen(sh, pane, terminal)?;
-        match codex_dialog::parse(&screen) {
-            Ok(dialog) => {
-                first = Some(dialog);
-                break;
-            }
-            Err(err) => parse_error = err,
-        }
-    }
-    let Some(first) = first else {
-        return Err(refusal(
-            terminal,
-            choice,
-            format!("cannot parse the Codex shell dialog: timed out waiting for the dialog to render ({RENDER_READS} reads over {} ms): {parse_error}", RENDER_WAIT.as_millis()),
-            json!({"screen": tail(&screen)}),
-            &[],
-        ));
-    };
     if choice == Choice::DenyOnce {
         return Err(refusal(
             terminal,
             choice,
             "Codex deny key has not been measured; answer at the terminal".to_string(),
-            json!({"screen": tail(&screen)}),
+            json!({"status": "blocked"}),
             &[],
         ));
     }
+    let (first, screen) = wait_for_dialog(
+        sh,
+        pane,
+        terminal,
+        choice,
+        turn,
+        "Codex shell dialog",
+        None,
+        codex_dialog::parse,
+    )?;
     if first.cursor != 0 {
         return Err(refusal(
             terminal,
@@ -3252,13 +3234,12 @@ fn answer_codex(
         }
         Err(err) => return Err(backend_failure(Some(terminal), err)),
     };
-    sh.clear_answer(terminal);
     Ok(json!({
         "terminal": terminal,
         "agent": Agent::Codex.as_str(),
         "choice": choice.as_str(),
         "selected": first.options[0],
-        "title": first.title,
+        "title": codex_dialog::SHELL,
         "command": first.command,
         "options": first.options,
         "moves": 0,
@@ -3282,55 +3263,16 @@ fn answer_opencode(
     conditional_keys: bool,
 ) -> Result<Value, ToolError> {
     let sent: Vec<Vec<String>> = Vec::new();
-    // Wait for the dialog text to render, checking between reads that the pane
-    // is still blocked on a permission dialog in this turn.
-    let mut screen = String::new();
-    let mut parse_error = String::new();
-    let mut parsed = None;
-    for attempt in 0..RENDER_READS {
-        if attempt > 0 {
-            thread::sleep(RENDER_POLL_INTERVAL);
-            let now = get_pane(sh, pane, terminal)?;
-            let changes = pane_changes(&now, turn);
-            if !changes.is_empty() {
-                return Err(refusal(
-                    terminal,
-                    choice,
-                    format!(
-                        "the pane changed while waiting for the dialog to render: {}",
-                        changes.join("; ")
-                    ),
-                    json!({
-                        "status": status_json(now.status.as_ref()),
-                        "turn_before": turn,
-                        "turn_now": now.turn,
-                        "screen": tail(&screen),
-                    }),
-                    &sent,
-                ));
-            }
-        }
-        screen = read_screen(sh, pane, terminal)?;
-        match opencode_dialog::parse(&screen) {
-            Ok(found) => {
-                parsed = Some(found);
-                break;
-            }
-            Err(err) => parse_error = err,
-        }
-    }
-    let Some(dialog) = parsed else {
-        return Err(refusal(
-            terminal,
-            choice,
-            format!(
-                "cannot parse the permission dialog: timed out waiting for the dialog to render ({RENDER_READS} reads over {} ms): {parse_error}",
-                RENDER_WAIT.as_millis()
-            ),
-            json!({"screen": tail(&screen)}),
-            &sent,
-        ));
-    };
+    let (dialog, screen) = wait_for_dialog(
+        sh,
+        pane,
+        terminal,
+        choice,
+        turn,
+        "permission dialog",
+        None,
+        opencode_dialog::parse,
+    )?;
     // Re-check, immediately before Esc, that the pane is still blocked on a
     // permission dialog in this turn. A backend with conditional keys also
     // enforces it with the key itself.
@@ -5033,6 +4975,7 @@ mod tests {
     #[test]
     fn codex_deny_refuses_without_a_measured_key() {
         let (fake, sh) = codex_picker_fake("permission", CODEX_PICKER);
+        fake.state.lock().unwrap().screen = None;
         let err = call(
             &sh,
             "answer_dialog",
@@ -5089,6 +5032,27 @@ mod tests {
             .unwrap()
             .contains("Would you like"));
         assert_eq!(err.data["keys_sent"], json!([]));
+        assert!(key_names(&fake).is_empty());
+    }
+
+    #[test]
+    fn codex_refuses_if_a_multiline_command_changes_before_enter() {
+        let multiline = CODEX_PICKER.replace(
+            "  $ touch /test/codex-fixture/canary_marker.txt",
+            "  $ printf '%s'\n  '/test/marker'",
+        );
+        let (fake, sh) = codex_picker_fake("permission", &multiline);
+        fake.state.lock().unwrap().styled = Some(crate::opencode_dialog::fixtures::styled(
+            &multiline.replace("'/test/marker'", "'/test/other'"),
+            |_| None,
+        ));
+        let err = call(
+            &sh,
+            "answer_dialog",
+            &args(json!({"terminal": "work", "choice": "allow_once"})),
+        )
+        .unwrap_err();
+        assert_eq!(err.data["error"], "refused");
         assert!(key_names(&fake).is_empty());
     }
 

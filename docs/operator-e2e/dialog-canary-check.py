@@ -34,6 +34,7 @@ OC_OPTIONS = ["Allow once", "Always allow", "Reject"]
 OC_HINT = "ctrl+f fullscreen"
 CODEX_HEADING = "Would you like to run the following command?"
 CODEX_FOOTER = "Press enter to confirm or esc to cancel"
+CODEX_PERSISTENT_OPTION = "Yes, and don't ask again"
 
 LOGIN_PATTERNS = [
     r"not logged in",
@@ -95,6 +96,8 @@ def _codex(lines):
         raise Mismatch("expected exactly one Codex shell command")
     if len(options) != 3 or options[0] not in ("Yes, proceed", "Yes, proceed (y)") or not options[1].startswith("Yes, and don't ask again") or options[2] not in ("No, and tell Codex what to do differently", "No, and tell Codex what to do differently (esc)"):
         raise Mismatch("unrecognized Codex shell options")
+    # Option 2 embeds the scratch path, which changes on each live run.
+    options[1] = CODEX_PERSISTENT_OPTION
     return {"heading": CODEX_HEADING, "tool": "$", "options": options,
             "cursors": cursors, "command": commands[0]}
 

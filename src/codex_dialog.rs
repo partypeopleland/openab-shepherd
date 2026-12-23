@@ -5,16 +5,14 @@ const CANCEL_LABEL: &str = "No, and tell Codex what to do differently";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodexDialog {
-    pub title: String,
     pub command: String,
-    pub subject: String,
     pub options: Vec<String>,
     pub cursor: usize,
 }
 
 impl CodexDialog {
     pub fn same_prompt(&self, other: &Self) -> bool {
-        self.title == other.title && self.command == other.command && self.options == other.options
+        self.command == other.command && self.options == other.options
     }
 }
 
@@ -39,7 +37,7 @@ fn parse_inner(screen: &str) -> Result<CodexDialog, &'static str> {
     let (heading, _) = headings
         .next()
         .ok_or("Codex shell dialog heading is missing")?;
-    // A second heading could be command output. Never use it as a forged picker.
+    // A second heading makes the visible picker ambiguous.
     if headings.next().is_some() {
         return Err("Codex shell dialog has multiple headings");
     }
@@ -53,7 +51,10 @@ fn parse_inner(screen: &str) -> Result<CodexDialog, &'static str> {
         + 1;
     let first_option = (0..end)
         .rev()
-        .take_while(|&i| option(body[i]).is_some() || body[i].starts_with("     "))
+        .take_while(|&i| {
+            option(body[i]).is_some()
+                || (body[i].starts_with("     ") && !body[i].trim().is_empty())
+        })
         .last()
         .ok_or("Codex shell dialog options are missing")?;
     if first_option == 0 || !body[first_option - 1].trim().is_empty() {
@@ -68,9 +69,6 @@ fn parse_inner(screen: &str) -> Result<CodexDialog, &'static str> {
             }
             options.push(label.to_string());
         } else {
-            if !line.starts_with("     ") {
-                return Err("Codex shell dialog option continuation is invalid");
-            }
             let last = options
                 .last_mut()
                 .ok_or("Codex shell dialog option continuation is invalid")?;
@@ -94,17 +92,21 @@ fn parse_inner(screen: &str) -> Result<CodexDialog, &'static str> {
         .map(|line| line.trim())
         .filter(|line| !line.is_empty())
         .collect();
-    let mut commands = subject.iter().filter_map(|line| line.strip_prefix("$ "));
-    let command = commands
+    let mut commands = subject
+        .iter()
+        .enumerate()
+        .filter_map(|(i, line)| line.strip_prefix("$ ").map(|command| (i, command)));
+    let (command_start, command) = commands
         .next()
         .ok_or("Codex shell dialog command is missing")?;
     if commands.next().is_some() {
         return Err("Codex shell dialog has multiple commands");
     }
     Ok(CodexDialog {
-        title: SHELL.to_string(),
-        command: command.to_string(),
-        subject: subject.join("\n"),
+        command: std::iter::once(command)
+            .chain(subject[command_start + 1..].iter().copied())
+            .collect::<Vec<_>>()
+            .join("\n"),
         options,
         cursor,
     })
@@ -180,12 +182,12 @@ mod tests {
     }
 
     #[test]
-    fn codex_rejects_a_heading_spoofed_inside_the_subject() {
-        let spoofed = SHELL_SCREEN.replace(
+    fn codex_rejects_a_second_heading_inside_the_subject() {
+        let ambiguous = SHELL_SCREEN.replace(
             "  $ /usr/bin/touch /test/marker",
             "  $ /usr/bin/touch /test/marker\n  Would you like to run the following command?\n  $ /usr/bin/false",
         );
-        assert!(parse(&spoofed).is_err());
+        assert!(parse(&ambiguous).is_err());
     }
 
     #[test]
@@ -202,8 +204,9 @@ mod tests {
             "  $ printf '%s'\n  '/test/marker'",
         );
         let parsed = parse(&multiline).unwrap();
-        assert_eq!(parsed.command, "printf '%s'");
-        assert!(parsed.subject.contains("'/test/marker'"));
+        assert_eq!(parsed.command, "printf '%s'\n'/test/marker'");
+        let changed = parse(&multiline.replace("'/test/marker'", "'/test/other'")).unwrap();
+        assert!(!parsed.same_prompt(&changed));
     }
 
     #[test]
@@ -213,7 +216,10 @@ mod tests {
             "  $ /usr/bin/touch /test/marker\n  1. numbered command output\n  2. more command output",
         );
         let dialog = parse(&numbered).unwrap();
-        assert_eq!(dialog.command, "/usr/bin/touch /test/marker");
+        assert_eq!(
+            dialog.command,
+            "/usr/bin/touch /test/marker\n1. numbered command output\n2. more command output"
+        );
         assert_eq!(dialog.options.len(), 3);
     }
 }

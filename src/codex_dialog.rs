@@ -29,7 +29,6 @@ pub struct CodexDialog {
     pub kind: Kind,
     pub title: String,
     pub subject: String,
-    trust_directory: Option<String>,
     pub options: Vec<String>,
     pub cursor: usize,
 }
@@ -63,7 +62,6 @@ impl CodexDialog {
         self.kind == other.kind
             && self.title == other.title
             && self.subject == other.subject
-            && self.trust_directory == other.trust_directory
             && self.options == other.options
     }
 }
@@ -130,7 +128,6 @@ fn parse_inner(screen: &str) -> Option<CodexDialog> {
         .map(|line| line.trim())
         .filter(|line| !line.is_empty())
         .collect();
-    let mut trust_directory = None;
     let subject = match kind {
         Kind::Permission => {
             if options.len() != 3
@@ -159,23 +156,7 @@ fn parse_inner(screen: &str) -> Option<CodexDialog> {
             {
                 return None;
             }
-            let details = &body[..first_option];
-            let folder = path_row(details, 0)?;
-            // Codex can apply trust to a parent Git root. Require that exact
-            // displayed path whenever the explanatory note is present.
-            let scope = if let Some(note) = details
-                .iter()
-                .position(|line| line.trim_start().starts_with("Note:"))
-            {
-                let end = details[note..]
-                    .iter()
-                    .position(|line| line.trim_end().ends_with("repository root:"))?;
-                path_row(details, note + end + 1)?
-            } else {
-                folder
-            };
-            trust_directory = Some(scope.to_string());
-            folder.to_string()
+            String::new()
         }
         Kind::Update => {
             if options.len() != 3
@@ -192,16 +173,9 @@ fn parse_inner(screen: &str) -> Option<CodexDialog> {
         kind,
         title: title.to_string(),
         subject,
-        trust_directory,
         options,
         cursor,
     })
-}
-
-fn path_row<'a>(rows: &[&'a str], index: usize) -> Option<&'a str> {
-    let path = rows.get(index)?.trim();
-    // A wrapped path could make the operator confirm a different directory.
-    (path.starts_with('/') && rows.get(index + 1)?.trim().is_empty()).then_some(path)
 }
 
 fn option(line: &str) -> Option<(usize, bool, &str)> {

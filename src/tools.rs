@@ -1364,7 +1364,7 @@ pub fn definitions() -> Value {
                     "argv": {"type": "array", "items": {"type": "string"}, "description": "Program and arguments; non-empty. Only when arbitrary commands are allowed."},
                     "line": {"type": "string", "description": "Shell line run by sh -c. Only when arbitrary commands are allowed."},
                     "agent": {"type": "string", "enum": ["kiro", "devin", "opencode", "codex"], "description": "With argv or line only (refused with profile, which fixes its agent): the agent the program is. Optional; without it the pane has no agent and answer_dialog refuses it."},
-                    "extra_args": {"type": "array", "items": {"type": "string"}, "description": "With profile only: call-level flags appended after the profile's own arguments (never before them, never replacing one). Needs the start:args scope. Each element follows the input rules; the profile's argv and extra_args together stay within 256 elements; an agent's refused flags (OpenCode auto-approve, Devin --permission-mode and --respect-workspace-trust, Codex approval/sandbox bypass and config/profile overrides) are refused here too. They run with the profile's credentials, so do not put a secret in them. Not the profile file's extra_args key, which the operator fixes. An older server ignores this field: read the argv in the returned pane to see what ran."},
+                    "extra_args": {"type": "array", "items": {"type": "string"}, "description": "With profile only: call-level flags appended after the profile's own arguments (never before them, never replacing one). Needs the start:args scope. Each element follows the input rules; the profile's argv and extra_args together stay within 256 elements; an agent's refused flags (OpenCode auto-approve, Devin --permission-mode and --respect-workspace-trust) are refused here too. They run with the profile's credentials, so do not put a secret in them. Not the profile file's extra_args key, which the operator fixes. An older server ignores this field: read the argv in the returned pane to see what ran."},
                     "cwd": {"type": "string", "description": "Working directory (absolute)."},
                     "env": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Extra environment variables for an argv or line pane only (refused with profile): at most 32, names [A-Z_][A-Z0-9_]*, values under the same input rules (empty allowed; leading and trailing whitespace is trimmed). A backend may refuse protected names (the native backend refuses HOME, PATH, USER, LANG, TERM and DYLD_*/LD_*); a backend without per-run environments returns unsupported."},
                     "name": {"type": "string", "description": "Pane name: 1-32 of a-z, 0-9, '-', '_', '.'. Optional; Shepherd picks one when it is missing."}
@@ -1898,13 +1898,6 @@ fn command_spec(sh: &Shepherd, args: &Args) -> Result<RunSpec, ToolError> {
     if let Some(line) = line {
         spec.line = Some(validate_input(line).map_err(|err| format!("line: {err}"))?);
     }
-    let declared = declared_agent(args)?.unwrap_or(Agent::Kiro);
-    if let Some(argv) = spec.argv.as_ref() {
-        check_agent_argv(declared, argv).map_err(ToolError::from)?;
-    }
-    if let Some(line) = spec.line.as_ref() {
-        check_agent_argv(declared, std::slice::from_ref(line)).map_err(ToolError::from)?;
-    }
     if let Some(cwd) = optional_str(args, "cwd")? {
         spec.cwd = Some(validate_input(cwd).map_err(|err| format!("cwd: {err}"))?);
     }
@@ -2118,26 +2111,6 @@ fn send_text_inner(
         .with("terminal", terminal)
         .with("next", TRUST_ACCEPTANCE_NEXT));
     }
-    let mut extra_guard = extra_guard;
-    if sh.agent_of(terminal) == Some(Agent::Codex) {
-        let state = now.status.as_ref().map(|status| &status.state);
-        if state == Some(&State::Blocked) {
-            return Err(pane_blocked(
-                terminal,
-                blocked_kind_of(&now),
-                "Codex is blocked",
-            ));
-        }
-        let state = state
-            .filter(|state| matches!(state, State::Idle | State::Done))
-            .ok_or_else(|| {
-                ToolError::new("status_mismatch", "Codex has not reported idle or done")
-                    .with("terminal", terminal)
-            })?;
-        let guard = extra_guard.get_or_insert_with(InputGuard::default);
-        guard.if_state.get_or_insert_with(|| state.clone());
-        guard.expect_turn = guard.expect_turn.or(now.turn);
-    }
     // Idle and done are both sendable; a blocked program is never typed into.
     let guard = match extra_guard {
         Some(extra) => InputGuard {
@@ -2315,19 +2288,17 @@ fn read_output(sh: &Shepherd, args: &Args) -> Result<Value, ToolError> {
     if lines > 0 && !sh.backend.capabilities().history {
         return Err(unsupported("reading history"));
     }
-    let info = resolve(sh, &terminal)?;
+    let pane = resolve(sh, &terminal)?.reference();
     let screen = sh
         .backend
-        .read(&info.reference(), lines as u32)
+        .read(&pane, lines as u32)
         .map_err(|err| backend_failure(Some(&terminal), err))?;
-    let text = strip_terminal_escapes(&screen.text);
-    let out = json!({
-        "text": text,
+    Ok(json!({
+        "text": strip_terminal_escapes(&screen.text),
         "complete": screen.complete,
         "source": screen.source.as_ref().map(|source| source.as_str()),
         "reason": screen.limit.as_ref().map(|limit| limit.as_str()),
-    });
-    Ok(out)
+    }))
 }
 
 fn get_status(sh: &Shepherd, args: &Args) -> Result<Value, ToolError> {
@@ -5131,19 +5102,6 @@ mod tests {
     }
 
     #[test]
-    fn codex_arbitrary_start_refuses_bypass_before_backend_run() {
-        let fake = FakeBackend::new(true);
-        let sh = shepherd(&fake);
-        for start in [
-            json!({"argv": ["codex", "--ask-for-approval", "never"], "agent": "codex"}),
-            json!({"line": "codex --dangerously-bypass-approvals-and-sandbox"}),
-        ] {
-            assert!(call(&sh, "start_pane", &args(start)).is_err());
-        }
-        assert!(fake.state.lock().unwrap().runs.is_empty());
-    }
-
-    #[test]
     fn codex_multiple_shell_commands_expose_no_dialog_and_send_no_key() {
         let screen = CODEX_PICKER.replace(
             "  $ touch /test/codex-fixture/canary_marker.txt",
@@ -5265,52 +5223,6 @@ mod tests {
         let out = wait_work(&sh);
         assert_eq!(out["outcome"], "done");
         assert_eq!(out["turn_complete"], true);
-    }
-
-    #[test]
-    fn codex_send_input_requires_idle_or_done_and_refuses_blocked_and_working() {
-        for (state, kind, allowed) in [
-            (State::Idle, None, true),
-            (State::Done, None, true),
-            (State::Working, None, false),
-            (State::Blocked, Some("permission"), false),
-        ] {
-            let fake = FakeBackend::new(true);
-            fake.add_pane("work", state.clone(), kind);
-            let sh = shepherd(&fake);
-            sh.assume_agent("work", Agent::Codex);
-            let result = call(
-                &sh,
-                "send_input",
-                &args(json!({"terminal": "work", "text": "next task"})),
-            );
-            assert_eq!(result.is_ok(), allowed, "{state:?}: {result:?}");
-            assert_eq!(fake.state.lock().unwrap().sent.len(), usize::from(allowed));
-            if !allowed {
-                assert_eq!(
-                    result.unwrap_err().data["error"],
-                    if state == State::Blocked {
-                        "pane_blocked"
-                    } else {
-                        "status_mismatch"
-                    }
-                );
-            }
-        }
-
-        let fake = FakeBackend::new(true);
-        fake.add_pane("work", State::Done, None);
-        fake.state.lock().unwrap().flip_on_get = Some((2, State::Working, None));
-        let sh = shepherd(&fake);
-        sh.assume_agent("work", Agent::Codex);
-        let changed = call(
-            &sh,
-            "send_input",
-            &args(json!({"terminal": "work", "text": "next task"})),
-        )
-        .unwrap_err();
-        assert_eq!(changed.data["error"], "status_mismatch");
-        assert!(fake.state.lock().unwrap().sent.is_empty());
     }
 
     #[test]

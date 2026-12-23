@@ -129,12 +129,3 @@ to the by-hand steps above (in particular whether `Yes, and don't ask again` per
 commit you built. **#113 and #111 close when this script says `RESULT: PASS` on a host of your
 choice and the by-hand steps 1 and 2 are answered**, and not before: the PRs that carry the code and
 the docs say `Refs #113` and do not close it.
-
-## Codex starts and folder access
-
-A Codex start rejects approval and sandbox bypass flags, including attached short
-forms, and rejects `-c`/`--config` and `-p`/`--profile` because external settings
-can change approval policy. Safe `--ask-for-approval on-request` and `--sandbox
-read-only` remain usable. `answer_dialog` cannot confirm Codex folder access;
-the operator must make that choice at the terminal. `attach:write` is reserved for
-interactive attach and is not a trust relay scope.

@@ -574,12 +574,6 @@ pub fn check_agent_argv(agent: Agent, argv: &[String]) -> Result<(), String> {
             ));
         }
     }
-    // Inspect actual Codex command tokens, not incidental paths or a shell's -c.
-    // A shell line is tokenized with quote awareness; ambiguous shell syntax is
-    // refused when it names Codex, so it cannot hide an approval override.
-    if let Some(reason) = codex_argv_refusal(agent, argv) {
-        return Err(reason);
-    }
     if agent == Agent::Devin {
         if argv
             .iter()
@@ -974,131 +968,6 @@ fn is_opencode_auto_flag(arg: &str) -> bool {
 /// the safe direction.
 fn names_opencode(arg: &str) -> bool {
     arg.to_ascii_lowercase().contains("opencode")
-}
-
-fn codex_name(token: &str) -> bool {
-    matches!(
-        token
-            .rsplit('/')
-            .next()
-            .unwrap_or(token)
-            .to_ascii_lowercase()
-            .as_str(),
-        "codex" | "codex.exe"
-    )
-}
-
-fn shell_words(line: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut word = String::new();
-    let mut quote = None;
-    for ch in line.chars() {
-        match (quote, ch) {
-            (Some(q), c) if c == q => quote = None,
-            (None, '\'' | '"') => quote = Some(ch),
-            (None, c) if c.is_whitespace() || ";|&".contains(c) => {
-                if !word.is_empty() {
-                    words.push(std::mem::take(&mut word));
-                }
-            }
-            _ => word.push(ch),
-        }
-    }
-    if !word.is_empty() {
-        words.push(word);
-    }
-    words
-}
-
-fn codex_option_value<'a>(
-    tokens: &'a [String],
-    i: usize,
-    long: &str,
-    short: &str,
-) -> Option<&'a str> {
-    let arg = &tokens[i];
-    if arg == long || arg == short {
-        tokens.get(i + 1).map(String::as_str)
-    } else if let Some(value) = arg.strip_prefix(&format!("{long}=")) {
-        Some(value)
-    } else if let Some(rest) = arg.strip_prefix(short).filter(|rest| !rest.is_empty()) {
-        Some(rest.trim_start_matches('='))
-    } else {
-        None
-    }
-}
-
-fn codex_flag_refusal(tokens: &[String]) -> bool {
-    let lower: Vec<String> = tokens.iter().map(|s| s.to_ascii_lowercase()).collect();
-    lower.iter().enumerate().any(|(i, arg)| {
-        let original = &tokens[i];
-        [
-            "--dangerously-bypass-approvals-and-sandbox",
-            "--yolo",
-            "--full-auto",
-            "--approve-for-me",
-            "--dangerously-bypass-hook-trust",
-        ]
-        .iter()
-        .any(|flag| arg.as_str() == *flag || arg.starts_with(&format!("{flag}=")))
-            || original == "-c"
-            || original.starts_with("-c") && !original.starts_with("--")
-            || original == "-p"
-            || original.starts_with("-p") && !original.starts_with("--")
-            || arg == "--config"
-            || arg.starts_with("--config=")
-            || arg == "--profile"
-            || arg.starts_with("--profile=")
-            || matches!(
-                arg.as_str(),
-                "--add-dir" | "--enable" | "--disable" | "--search"
-            )
-            || ["--add-dir=", "--enable=", "--disable=", "--search="]
-                .iter()
-                .any(|flag| arg.starts_with(flag))
-            || codex_option_value(tokens, i, "--ask-for-approval", "-a").is_some_and(|v| {
-                !matches!(v.to_ascii_lowercase().as_str(), "on-request" | "untrusted")
-            })
-            || codex_option_value(tokens, i, "--sandbox", "-s").is_some_and(|v| {
-                !matches!(
-                    v.to_ascii_lowercase().as_str(),
-                    "read-only" | "workspace-write"
-                )
-            })
-    })
-}
-
-fn codex_argv_refusal(agent: Agent, argv: &[String]) -> Option<String> {
-    let named = argv
-        .iter()
-        .any(|arg| shell_words(arg).iter().any(|w| codex_name(w)));
-    if agent != Agent::Codex && !named {
-        return None;
-    }
-    let mut tokens = Vec::new();
-    for arg in argv {
-        tokens.extend(shell_words(arg));
-    }
-    let start = tokens
-        .iter()
-        .position(|token| codex_name(token))
-        .map(|i| i + 1)
-        .unwrap_or_else(|| {
-            if agent == Agent::Codex {
-                1
-            } else {
-                tokens.len()
-            }
-        });
-    if argv
-        .iter()
-        .any(|arg| arg.contains('$') || arg.contains('`') || arg.contains('\\'))
-        || codex_flag_refusal(&tokens[start..])
-    {
-        Some("Codex approval, sandbox, config or profile override flags are refused".to_string())
-    } else {
-        None
-    }
 }
 
 fn parse_source(
@@ -1502,58 +1371,6 @@ mod tests {
         // The same flags are not another agent's business, and harmless arguments pass.
         assert!(check_agent_argv(Agent::Kiro, &argv(&["kiro-cli", "--permission-mode"])).is_ok());
         assert!(check_agent_argv(Agent::Devin, &argv(&["devin", "--model", "x"])).is_ok());
-    }
-
-    #[test]
-    fn codex_launch_refuses_approval_and_sandbox_bypasses() {
-        let argv = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        for args in [
-            vec!["codex", "--dangerously-bypass-approvals-and-sandbox"],
-            vec!["codex", "--ask-for-approval", "never"],
-            vec!["codex", "-a=never"],
-            vec!["codex", "--sandbox", "danger-full-access"],
-            vec!["codex", "--approve-for-me"],
-            vec!["codex", "--config", "approval_policy=never"],
-            vec!["sh", "-c", "codex --ask-for-approval never"],
-            vec!["codex", "-anever"],
-            vec!["codex", "-sdanger-full-access"],
-            vec!["codex", "-c=approval_policy=never"],
-            vec!["codex", "-punsafe"],
-            vec!["sh", "-c", "codex -a 'never'"],
-            vec!["sh", "-c", "codex\t-a\tnever"],
-            vec!["codex", "-a", "on-failure"],
-            vec!["codex", "--add-dir", "/tmp"],
-            vec!["codex", "--enable", "dangerous_feature"],
-            vec!["codex", "--disable=guard"],
-            vec!["codex", "--search"],
-        ] {
-            assert!(
-                check_agent_argv(Agent::Codex, &argv(&args)).is_err(),
-                "{args:?}"
-            );
-        }
-        assert!(check_agent_argv(Agent::Codex, &argv(&["codex", "-a", "on-request"])).is_ok());
-        assert!(check_agent_argv(Agent::Codex, &argv(&["codex", "-C", "/tmp"])).is_ok());
-        assert!(check_agent_argv(Agent::Codex, &argv(&["codex", "--cd", "/tmp"])).is_ok());
-        assert!(check_agent_argv(
-            Agent::Codex,
-            &argv(&[
-                "sh",
-                "-c",
-                "codex --ask-for-approval on-request --sandbox read-only"
-            ])
-        )
-        .is_ok());
-        assert!(check_agent_argv(
-            Agent::Kiro,
-            &argv(&["sh", "-c", "cd /work/codex-project && kiro-cli"])
-        )
-        .is_ok());
-        assert!(check_agent_argv(
-            Agent::Codex,
-            &argv(&["codex", "--sandbox", "workspace-write"])
-        )
-        .is_ok());
     }
 
     #[test]

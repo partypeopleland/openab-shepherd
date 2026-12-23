@@ -72,7 +72,7 @@ pub enum Scope {
     Remove,
     /// Watch a pane's stream as a viewer (issue #77). Reads only.
     Attach,
-    /// Human input authority, including explicitly sourced Codex trust choices.
+    /// Type into a pane as a person, under the input lease (issue #77).
     AttachWrite,
     /// Take the input lease from a person who holds it, and `draft_clear`
     /// (issue #77). A person's scope: the legacy token and bots do not get it.

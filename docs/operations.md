@@ -1202,21 +1202,17 @@ Everything not allowed is denied, and a tool with no scope mapping is denied.
 | `dialog` | `answer_dialog` |
 | `remove` | `remove_pane` |
 | `attach` | Watching a pane's stream as a viewer (reserved: the attach surface is not in this release) |
-| `attach:write` | Interactive attach writing (reserved: the attach surface is not in this release) |
+| `attach:write` | Typing into a pane as a person, under the input lease (reserved, as `attach`) |
 | `lease:preempt` | `draft_clear`; taking the input lease from a person who holds it (the second part is reserved, as `attach`) |
 | `routine` | `routine_create`, `routine_list`, `routine_update`, `routine_delete` |
 
 Codex `answer_dialog` supports measured 0.177.1 shell permission and update pickers
 only. Folder access and other permission pickers must be confirmed by the operator
-at the terminal; MCP cannot answer them. Both `send_input` and `answer_dialog`
-require OSC 7501 status. Codex CLI 0.177.1 was observed sending native
+at the terminal; MCP cannot answer them. `answer_dialog` requires OSC 7501
+blocked status. Codex CLI 0.177.1 was observed sending native
 `idle`, `working`, `blocked:permission` and (in a no-tool turn) `done`
-reports in measured PTY captures;
-other versions and update or trust status kinds are not yet measured. Launch
-profiles and arbitrary Codex starts reject approval and
-sandbox bypass flags. `-c`/`--config` and `-p`/`--profile` are rejected in full
-because external configuration can change approval and sandbox settings; the
-server does not inspect default config files or environment variables. Run the
+reports in measured PTY captures; other versions and update or trust status
+kinds are not yet measured. Run the
 [Codex dialog canary](operator-e2e/dialog-canary.md) before relying on a
 different CLI version or status integration.
 

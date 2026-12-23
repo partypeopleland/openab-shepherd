@@ -3,7 +3,7 @@
 (parse, parse_profile, check_file, LaunchPolicy::load). A re-implementation
 for an early warning; the server's own check is the authority. Reads the file
 only. Usage: check_profiles.py FILE [--expect-refused]"""
-import json, os, re, shlex, stat, sys
+import json, os, re, stat, sys
 
 FILE_KEYS = {"allow_arbitrary_command", "profiles"}
 PROFILE_KEYS = {"name", "agent", "permission_mode", "allow_bypass", "argv",
@@ -78,36 +78,6 @@ def check(path):
                     bad(f"{at}: argv/extra_args may not pass {a} for opencode (auto-approve refused)")
         if agent in ("opencode", "codex") and mode != "normal":
             bad(f"{at}: permission_mode must be normal for {agent}")
-        # Mirror the server's Codex token guard for an early operator warning.
-        try:
-            words = [word for arg in allargs for word in shlex.split(arg.replace(";", " "))]
-        except ValueError:
-            words = allargs
-        codex_at = next((j for j, word in enumerate(words)
-                         if os.path.basename(word).lower() in ("codex", "codex.exe")), None)
-        if agent == "codex" or codex_at is not None:
-            if any(any(c in arg for c in ("$", "`", "\\")) for arg in allargs):
-                bad(f"{at}: Codex shell expansion syntax is refused")
-            flags = words[(codex_at + 1 if codex_at is not None else 1):]
-            for j, flag in enumerate(flags):
-                f = flag.lower()
-                nxt = flags[j + 1].lower() if j + 1 < len(flags) else ""
-                override = any(f == badflag or f.startswith(badflag + "=") for badflag in (
-                    "--yolo", "--full-auto", "--approve-for-me",
-                    "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"))
-                override |= flag in ("-c", "-p") or (flag.startswith(("-c", "-p")) and not flag.startswith("--"))
-                override |= f in ("--config", "--profile", "--add-dir", "--enable", "--disable", "--search")
-                override |= f.startswith(("--config=", "--profile=", "--add-dir=", "--enable=", "--disable=", "--search="))
-                if flag == "-a" or f == "--ask-for-approval":
-                    override |= nxt not in ("on-request", "untrusted")
-                elif f.startswith("--ask-for-approval=") or flag.startswith("-a") and flag != "-a":
-                    override |= f.split("=", 1)[-1] not in ("on-request", "untrusted") and f[2:].lstrip("=") not in ("on-request", "untrusted")
-                if flag == "-s" or f == "--sandbox":
-                    override |= nxt not in ("read-only", "workspace-write")
-                elif f.startswith("--sandbox=") or flag.startswith("-s") and flag != "-s":
-                    override |= f.split("=", 1)[-1] not in ("read-only", "workspace-write") and f[2:].lstrip("=") not in ("read-only", "workspace-write")
-                if override:
-                    bad(f"{at}: Codex approval, sandbox, config or profile override {flag!r} is refused")
         if agent == "devin":
             if any(a == "--permission-mode" or a.startswith("--permission-mode=") for a in allargs):
                 bad(f"{at}: --permission-mode may not be in argv/extra_args for devin")

@@ -16,7 +16,7 @@ pub enum Agent {
     /// OpenCode's dialog is read by `opencode_dialog`, which has its own answer path
     /// in answer_dialog because the highlight is a colour, not text.
     OpenCode,
-    /// Codex's permission and startup pickers use a separate answer path.
+    /// Codex uses a separate answer path for its measured shell picker so it never moves through the persistent-allow row.
     Codex,
 }
 

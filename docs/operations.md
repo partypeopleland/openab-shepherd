@@ -1206,16 +1206,6 @@ Everything not allowed is denied, and a tool with no scope mapping is denied.
 | `lease:preempt` | `draft_clear`; taking the input lease from a person who holds it (the second part is reserved, as `attach`) |
 | `routine` | `routine_create`, `routine_list`, `routine_update`, `routine_delete` |
 
-Codex `answer_dialog` supports the measured 0.177.1 shell permission picker
-only. Folder access, update and other permission pickers must be confirmed by the operator
-at the terminal; MCP cannot answer them. `answer_dialog` requires OSC 7501
-blocked status. Codex CLI 0.177.1 was observed sending native
-`idle`, `working`, `blocked:permission` and (in a no-tool turn) `done`
-reports in measured PTY captures; other versions and update or trust status
-kinds are not yet measured. Run the
-[Codex dialog canary](operator-e2e/dialog-canary.md) before relying on a
-different CLI version or status integration.
-
 - A `start_pane` call that names a `profile` needs `start` and the profile on the
   list. A call with `argv` or `line` (the key present counts, even as `null`) needs
   `start:arbitrary`. `start:arbitrary` does not turn on `allow_arbitrary_command`:
@@ -1398,7 +1388,7 @@ build host needs `sh`, `cat`, `printf`, `env` and `ls`.
 
 The tool contract is pinned by `tests/tool_schema_snapshot.rs`. It compares the tool names and input schemas that `tools/list` reports with `tests/snapshots/tool_schemas.json`. A change to a tool name, argument, type, bound or argument description fails the test until the snapshot is regenerated with `UPDATE_SNAPSHOTS=1 cargo test --test tool_schema_snapshot` and committed in the same PR, so the contract change shows in review. The variable is ignored when `CI` is set. Result fields are not snapshotted: they are documented only as prose in [Tools](#tools), not in a machine-readable form.
 
-The operator end-to-end runbook, which drives real Devin and OpenCode panes through the MCP tools, is in [`docs/operator-e2e/`](operator-e2e/README.md). The restart-survival scripts (kill the server mid-dialog, SIGUSR2, service restart, the version loop, the routine after a restart) are in [`docs/operator-e2e/restart-survival.md`](operator-e2e/restart-survival.md). The dynamic-routine checks (create, skip while working, restart, downtime, audit, profile change, audit failure, expiry) are in [`docs/operator-e2e/routine-dynamic.md`](operator-e2e/routine-dynamic.md). The trusted-client checks (`extra_args` behind `start:args`, `agent` on argv starts, the Kiro trust-all guard, the audit fields) are in [`docs/operator-e2e/trusted-client.md`](operator-e2e/trusted-client.md). The dialog drift canary (one prompt per agent: does the installed Kiro, Devin, OpenCode or Codex CLI's permission dialog still parse with the shipped rule, checked through `answer_dialog deny_once`) is in [`docs/operator-e2e/dialog-canary.md`](operator-e2e/dialog-canary.md). Agents never run any of these sets: they start the real server.
+The operator end-to-end runbook, which drives real Devin and OpenCode panes through the MCP tools, is in [`docs/operator-e2e/`](operator-e2e/README.md). The restart-survival scripts (kill the server mid-dialog, SIGUSR2, service restart, the version loop, the routine after a restart) are in [`docs/operator-e2e/restart-survival.md`](operator-e2e/restart-survival.md). The dynamic-routine checks (create, skip while working, restart, downtime, audit, profile change, audit failure, expiry) are in [`docs/operator-e2e/routine-dynamic.md`](operator-e2e/routine-dynamic.md). The trusted-client checks (`extra_args` behind `start:args`, `agent` on argv starts, the Kiro trust-all guard, the audit fields) are in [`docs/operator-e2e/trusted-client.md`](operator-e2e/trusted-client.md). The dialog drift canary (one prompt per agent: does the installed Kiro, Devin, OpenCode or Codex CLI's permission dialog still parse with the shipped rule, checked through `answer_dialog deny_once` for Kiro, Devin and OpenCode; Codex checks the measured structure and expected safe refusal) is in [`docs/operator-e2e/dialog-canary.md`](operator-e2e/dialog-canary.md). Agents never run any of these sets: they start the real server.
 
 ## CI
 
@@ -1642,7 +1632,7 @@ try to update itself at run time).
   every pane. With a clients file, scopes limit what a client may do, but a client
   with `control` or `remove` can still act on every pane (see
   [Clients, scopes and the audit log](#clients-scopes-and-the-audit-log)).
-- **Permission dialogs: text parsing, four agents.** `answer_dialog` parses the dialog
+- **Permission dialogs: text parsing, four agents.** Codex 0.177.1 supports `allow_once` on the measured shell picker when OSC 7501 reports `blocked:permission` and the default option is selected. `deny_once` requires terminal confirmation until its key behavior is measured; folder access, update, edit and grant pickers also require terminal confirmation. See [Codex measurements](codex.md). `answer_dialog` parses the dialog
   from screen text, for the pane's agent. Kiro dialogs were measured on kiro-cli 3.3.0
   (V3 engine); shell dialogs were also measured on 3.1.0. Devin
   is tested against the layouts measured on Devin CLI 3000.12.43 and 3000.12.57 for shell commands

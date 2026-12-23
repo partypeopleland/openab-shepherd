@@ -1,165 +1,110 @@
-//! Visible Codex CLI 0.177.1 pickers. The caller also checks the OSC 7501 status.
-
-use crate::dialog::Choice;
-
-pub const CANCEL_LABEL: &str = "No, and tell Codex what to do differently";
+//! The measured Codex CLI 0.177.1 shell permission picker. The caller also checks OSC 7501.
 
 pub const SHELL: &str = "Would you like to run the following command?";
-pub const TRUST: &str = "Folder access";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    Permission,
-    Trust,
-}
-
-impl Kind {
-    pub fn status_kind(self) -> &'static str {
-        match self {
-            Self::Permission | Self::Trust => "permission",
-        }
-    }
-}
+const CANCEL_LABEL: &str = "No, and tell Codex what to do differently";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodexDialog {
-    pub kind: Kind,
     pub title: String,
+    pub command: String,
     pub subject: String,
     pub options: Vec<String>,
     pub cursor: usize,
 }
 
 impl CodexDialog {
-    pub fn target(&self, choice: Choice) -> Option<usize> {
-        let labels: &[&str] = match (self.kind, choice) {
-            (Kind::Trust, _) => return None,
-            (Kind::Permission, Choice::AllowOnce) => &["Yes, proceed"],
-            (Kind::Permission, Choice::DenyOnce) => &[CANCEL_LABEL],
-        };
-        labels.iter().find_map(|label| {
-            let mut matches = self.options.iter().enumerate().filter(|(_, row)| {
-                *row == label
-                    || match *label {
-                        "Yes, proceed" => *row == "Yes, proceed (y)",
-                        CANCEL_LABEL => *row == "No, and tell Codex what to do differently (esc)",
-                        _ => false,
-                    }
-            });
-            let (index, _) = matches.next()?;
-            matches.next().is_none().then_some(index)
-        })
-    }
-
     pub fn same_prompt(&self, other: &Self) -> bool {
-        self.kind == other.kind
-            && self.title == other.title
-            && self.subject == other.subject
-            && self.options == other.options
-    }
-
-    pub fn command(&self) -> Option<&str> {
-        self.subject
-            .lines()
-            .find_map(|line| line.strip_prefix("$ "))
+        self.title == other.title && self.command == other.command && self.options == other.options
     }
 }
 
 /// Require the complete visible picker. Scrollback and partially drawn menus
 /// cannot supply either the heading or the footer.
 pub fn parse(screen: &str) -> Result<CodexDialog, String> {
-    parse_inner(screen).ok_or_else(|| "incomplete or unrecognized Codex picker".to_string())
+    parse_inner(screen).map_err(|err| err.to_string())
 }
 
-fn parse_inner(screen: &str) -> Option<CodexDialog> {
+fn parse_inner(screen: &str) -> Result<CodexDialog, &'static str> {
     let mut lines: Vec<&str> = screen.trim_end().lines().collect();
-    let footer = lines.pop()?.trim();
-    let kind = match footer {
-        "enter continue · esc back · ^c quit" => Kind::Trust,
-        "Press enter to confirm or esc to cancel" => Kind::Permission,
-        _ => return None,
-    };
-    let mut headings = lines.iter().enumerate().filter(|(_, line)| match kind {
-        Kind::Permission => line.trim() == SHELL,
-        Kind::Trust => line.trim() == TRUST,
-    });
-    let (heading, _) = headings.next()?;
-    // A second heading could be text printed by the command. Never let it
-    // replace the real picker heading or supply a forged subject and choices.
-    if headings.next().is_some() {
-        return None;
+    if lines
+        .pop()
+        .is_none_or(|line| line.trim() != "Press enter to confirm or esc to cancel")
+    {
+        return Err("Codex shell dialog footer is missing");
     }
-    let title = lines[heading].trim();
+    let mut headings = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.trim() == SHELL);
+    let (heading, _) = headings
+        .next()
+        .ok_or("Codex shell dialog heading is missing")?;
+    // A second heading could be command output. Never use it as a forged picker.
+    if headings.next().is_some() {
+        return Err("Codex shell dialog has multiple headings");
+    }
     let body = &lines[heading + 1..];
-    // The menu is the final paragraph before the footer. Numbered text in a
-    // command or explanation is part of the subject, not a picker option.
-    let end = body.iter().rposition(|line| !line.trim().is_empty())? + 1;
+    // The menu is the final paragraph before the footer. Numbered subject
+    // lines must not become options.
+    let end = body
+        .iter()
+        .rposition(|line| !line.trim().is_empty())
+        .ok_or("Codex shell dialog options are missing")?
+        + 1;
     let first_option = (0..end)
         .rev()
         .take_while(|&i| option(body[i]).is_some() || body[i].starts_with("     "))
-        .last()?;
+        .last()
+        .ok_or("Codex shell dialog options are missing")?;
     if first_option == 0 || !body[first_option - 1].trim().is_empty() {
-        return None;
+        return Err("Codex shell dialog option paragraph is incomplete");
     }
     let mut options: Vec<String> = Vec::new();
     let mut cursor = None;
     for line in &body[first_option..end] {
         if let Some((index, selected, label)) = option(line) {
             if index != options.len() + 1 || (selected && cursor.replace(index - 1).is_some()) {
-                return None;
+                return Err("Codex shell dialog option order or cursor is ambiguous");
             }
             options.push(label.to_string());
         } else {
-            // The picker wraps a long label on an indented continuation line.
             if !line.starts_with("     ") {
-                return None;
+                return Err("Codex shell dialog option continuation is invalid");
             }
-            let last = options.last_mut()?;
+            let last = options
+                .last_mut()
+                .ok_or("Codex shell dialog option continuation is invalid")?;
             last.push(' ');
             last.push_str(line.trim());
         }
     }
-    let cursor = cursor?;
+    let cursor = cursor.ok_or("Codex shell dialog cursor is missing")?;
+    if options.len() != 3
+        || !matches!(options[0].as_str(), "Yes, proceed" | "Yes, proceed (y)")
+        || !options[1].starts_with("Yes, and don't ask again")
+        || !matches!(
+            options[2].as_str(),
+            CANCEL_LABEL | "No, and tell Codex what to do differently (esc)"
+        )
+    {
+        return Err("Codex shell dialog options are unrecognized");
+    }
     let subject: Vec<_> = body[..first_option]
         .iter()
         .map(|line| line.trim())
         .filter(|line| !line.is_empty())
         .collect();
-    let subject = match kind {
-        Kind::Permission => {
-            if options.len() != 3
-                || !matches!(options[0].as_str(), "Yes, proceed" | "Yes, proceed (y)")
-                || !options[1].starts_with("Yes, and don't ask again")
-                || !matches!(
-                    options[2].as_str(),
-                    CANCEL_LABEL | "No, and tell Codex what to do differently (esc)"
-                )
-                || subject.iter().filter(|line| line.starts_with("$ ")).count() != 1
-            {
-                return None;
-            }
-            subject.join("\n")
-        }
-        Kind::Trust => {
-            if options.len() != 2
-                || !matches!(
-                    options[0].as_str(),
-                    "Trust and continue" | "Open restricted"
-                )
-                || !matches!(
-                    options[1].as_str(),
-                    "Back to Agent Command Center" | "Quit" | "Keep current directory"
-                )
-            {
-                return None;
-            }
-            String::new()
-        }
-    };
-    Some(CodexDialog {
-        kind,
-        title: title.to_string(),
-        subject,
+    let mut commands = subject.iter().filter_map(|line| line.strip_prefix("$ "));
+    let command = commands
+        .next()
+        .ok_or("Codex shell dialog command is missing")?;
+    if commands.next().is_some() {
+        return Err("Codex shell dialog has multiple commands");
+    }
+    Ok(CodexDialog {
+        title: SHELL.to_string(),
+        command: command.to_string(),
+        subject: subject.join("\n"),
         options,
         cursor,
     })
@@ -192,28 +137,10 @@ mod tests {
 
   Press enter to confirm or esc to cancel";
 
-    const TRUST_SCREEN: &str = "  Folder access
-  /test/empty
-
-  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. Folder settings
-  can run code automatically, even without a model request. Continue only if you trust these files. Your trust
-  decision will be saved.
-
-› 1. Trust and continue
-  2. Back to Agent Command Center
-
-  enter continue · esc back · ^c quit";
-
     #[test]
-    fn codex_shell_targets_are_independent_of_the_cursor() {
+    fn codex_shell_parser_tracks_cursor_and_command() {
         let first = parse(SHELL_SCREEN).unwrap();
-        assert_eq!(first.kind, Kind::Permission);
-        assert_eq!(first.target(Choice::AllowOnce), Some(0));
-        assert_eq!(first.target(Choice::DenyOnce), Some(2));
-        assert_eq!(
-            first.subject.split_once("$ ").unwrap().1,
-            "/usr/bin/touch /test/marker"
-        );
+        assert_eq!(first.command, "/usr/bin/touch /test/marker");
         let moved = SHELL_SCREEN.replace("› 1.", "  1.").replace("  2.", "› 2.");
         let moved = parse(&moved).unwrap();
         assert!(moved.same_prompt(&first));
@@ -226,21 +153,9 @@ mod tests {
             include_str!("../tests/fixtures/codex-0.177.1/03-permission-dialog.screen.txt");
         let parsed = parse(screen).unwrap();
         assert_eq!(
-            parsed.subject.split_once("$ ").unwrap().1,
+            parsed.command,
             "touch /test/codex-fixture/canary_marker.txt"
         );
-        assert_eq!(parsed.target(Choice::AllowOnce), Some(0));
-        assert_eq!(parsed.target(Choice::DenyOnce), Some(2));
-    }
-
-    #[test]
-    fn codex_trust_requires_human_input() {
-        let trust = parse(TRUST_SCREEN).unwrap();
-        assert_eq!(trust.kind, Kind::Trust);
-        assert_eq!(trust.target(Choice::AllowOnce), None);
-        assert_eq!(trust.target(Choice::DenyOnce), None);
-        let parent = TRUST_SCREEN.replace("/test/empty", "/test/empty\n\n  Note: You’re in a subdirectory of a Git project. Trusting will apply to the repository root:\n  /test");
-        assert_eq!(parse(&parent).unwrap().kind, Kind::Trust);
     }
 
     #[test]
@@ -271,7 +186,6 @@ mod tests {
             "  $ /usr/bin/touch /test/marker\n  Would you like to run the following command?\n  $ /usr/bin/false",
         );
         assert!(parse(&spoofed).is_err());
-        assert!(parse(&format!("  Folder access\n{SHELL_SCREEN}")).is_ok());
     }
 
     #[test]
@@ -287,15 +201,9 @@ mod tests {
             "  $ /usr/bin/touch /test/marker",
             "  $ printf '%s'\n  '/test/marker'",
         );
-        assert_eq!(
-            parse(&multiline)
-                .unwrap()
-                .subject
-                .split_once("$ ")
-                .unwrap()
-                .1,
-            "printf '%s'\n'/test/marker'"
-        );
+        let parsed = parse(&multiline).unwrap();
+        assert_eq!(parsed.command, "printf '%s'");
+        assert!(parsed.subject.contains("'/test/marker'"));
     }
 
     #[test]
@@ -305,9 +213,7 @@ mod tests {
             "  $ /usr/bin/touch /test/marker\n  1. numbered command output\n  2. more command output",
         );
         let dialog = parse(&numbered).unwrap();
-        assert!(dialog.subject.contains("1. numbered command output"));
+        assert_eq!(dialog.command, "/usr/bin/touch /test/marker");
         assert_eq!(dialog.options.len(), 3);
-        assert_eq!(dialog.target(Choice::AllowOnce), Some(0));
-        assert_eq!(dialog.target(Choice::DenyOnce), Some(2));
     }
 }

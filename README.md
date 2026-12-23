@@ -216,7 +216,7 @@ is in [docs/adr/restart-survival-and-shared-panes.md](docs/adr/restart-survival-
   With a clients file each client has its own scopes and an audit trail, but any client
   with a scope can use it on every pane. Pane ownership is a non-goal (see the trust model).
 - **Two dialog choices only.** `answer_dialog` answers `allow_once` or `deny_once`
-  and nothing else. Other dialog kinds (`question`, `auth`) are not answered.
+  and nothing else; Codex currently answers only `allow_once` on its measured shell picker. Other dialog kinds (`question`, `auth`) are not answered.
 - **Text-based dialog parsing.** The dialog is parsed from screen text. Measured
   agents: kiro-cli 3.3.0 (V3 shell, file write and edit, file read outside the workspace, MCP and web fetch permission dialogs; web search and wrapped commands are measured and refused; see docs/operations.md for the measured and not-measured kinds), Devin CLI 3000.12.43 and 3000.12.57
   (shell commands) and OpenCode v2.2.7 (shell and edit dialogs, see below). For OpenCode,
@@ -242,7 +242,7 @@ is in [docs/operations.md](docs/operations.md#known-limits-mvp-scope).
 - [docs/operations.md](docs/operations.md): operator reference (variables, profiles, tools, errors, scopes, audit, restart survival, image).
 - [docs/routine.md](docs/routine.md): the idle routine and agent-created routines.
 - [docs/credentials.md](docs/credentials.md): coding CLI credentials and an agent as an MCP client.
-- [docs/terminal-clients.md](docs/terminal-clients.md) and [docs/opencode.md](docs/opencode.md): terminal clients and OpenCode notes.
+- [docs/terminal-clients.md](docs/terminal-clients.md), [docs/opencode.md](docs/opencode.md) and [docs/codex.md](docs/codex.md): terminal clients and CLI measurements.
 - [docs/adr/](docs/adr/): design records (native core, trust model, restart survival and shared panes).
 - [docs/operator-e2e/](docs/operator-e2e/README.md): operator end-to-end runbooks.
 - [CHANGELOG.md](CHANGELOG.md).
@@ -250,12 +250,3 @@ is in [docs/operations.md](docs/operations.md#known-limits-mvp-scope).
 ## License
 
 MIT. See [LICENSE](LICENSE).
-
-### Codex 0.177.1
-
-The measured Codex shell picker can be answered through `answer_dialog` when
-Codex reports OSC 7501 `blocked:permission`. Codex 0.177.1 was observed sending
-native `idle`, `working`, `blocked:permission`, and turn-end `done` states
-in isolated PTY runs.
-Folder access, edit, and grant dialogs require confirmation by the operator at
-the terminal; MCP cannot confirm them. See [Codex measurement notes](docs/codex.md).

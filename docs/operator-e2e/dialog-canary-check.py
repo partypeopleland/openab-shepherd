@@ -4,7 +4,7 @@
   dialog-canary-check.py structure AGENT SCREEN_FILE [--marker NAME] [--fixture FILE]
       Reduce the live screen to its skeleton (the title or heading, the tool and its command
       line, the options in order) and compare it with the skeleton of the recorded fixture
-      (kiro, opencode) or of the layout the dialect module defines (devin, which has no fixture
+      (kiro, opencode, codex) or of the layout the dialect module defines (devin, which has no fixture
       file). Account names, paths, banners and the model's own wording differ from run to run, so
       the comparison is never byte for byte. Exit 0 and `OK ...` when they agree, exit 1 and
       `FAIL ...` (what was expected, what was seen) when not, exit 2 on a usage error.
@@ -12,7 +12,7 @@
   dialog-canary-check.py login SCREEN_FILE
       Exit 0 and `LOGIN ...` when the screen asks the user to log in, exit 1 when it does not.
 
-The skeleton rules follow src/dialog.rs (Kiro), src/devin_dialog.rs and src/opencode_dialog.rs.
+The skeleton rules follow src/dialog.rs (Kiro), src/devin_dialog.rs, src/opencode_dialog.rs and src/codex_dialog.rs.
 The Rust test tests/dialog_canary.rs runs this file on the committed fixtures and on broken
 copies and requires the real parsers to agree with it on every one.
 """
@@ -34,7 +34,6 @@ OC_OPTIONS = ["Allow once", "Always allow", "Reject"]
 OC_HINT = "ctrl+f fullscreen"
 CODEX_HEADING = "Would you like to run the following command?"
 CODEX_FOOTER = "Press enter to confirm or esc to cancel"
-CODEX_OPTIONS = ["Yes, proceed", "Yes, and don't ask again", "No, and tell Codex what to do differently"]
 
 LOGIN_PATTERNS = [
     r"not logged in",
@@ -96,7 +95,7 @@ def _codex(lines):
         raise Mismatch("expected exactly one Codex shell command")
     if len(options) != 3 or options[0] not in ("Yes, proceed", "Yes, proceed (y)") or not options[1].startswith("Yes, and don't ask again") or options[2] not in ("No, and tell Codex what to do differently", "No, and tell Codex what to do differently (esc)"):
         raise Mismatch("unrecognized Codex shell options")
-    return {"heading": CODEX_HEADING, "tool": "$", "options": list(CODEX_OPTIONS),
+    return {"heading": CODEX_HEADING, "tool": "$", "options": options,
             "cursors": cursors, "command": commands[0]}
 
 

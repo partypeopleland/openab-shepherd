@@ -9,7 +9,7 @@
 # the agent. It sends one prompt that makes the agent try `touch <marker>` through its shell
 # tool, waits (bounded) for `blocked` with kind `permission`, reads the screen, and compares it
 # STRUCTURALLY with the recorded fixture (never byte for byte; see dialog-canary-check.py). Then
-# it answers `deny_once` through the production parser, requires success, and requires that the
+# it checks `deny_once` through the production parser (Codex safely refuses its unmeasured key), and requires that the
 # marker file does NOT exist. A refusal from `answer_dialog` is the drift: the script prints the
 # CLI version and the end of the screen (`seen`) as the report. It always removes the pane and
 # deletes its throwaway directories.
@@ -23,7 +23,7 @@
 #   2     start_pane, the first screen: no login prompt (a login prompt aborts the pane; SKIP)
 #   3     send_input (the one prompt), wait_status: blocked with kind permission
 #   4     read_output, dialog-canary-check.py: the structure of the dialog
-#   5     answer_dialog deny_once: success; the marker file is absent
+#   5     answer_dialog deny_once: success (Codex: expected refusal); the marker file is absent
 #   6     remove_pane
 #
 # The script never runs `kiro-cli login` or any login: a missing login is a SKIP. For Kiro it
@@ -519,9 +519,15 @@ c_main() {
   # --- Step 5: deny_once through the production parser ------------------------------------
   c_marker_absent || r_check "the marker does not exist before the answer" false
   out="$(answer_dialog "$C_PANE" deny_once 2>/dev/null)"; rc=$?
-  r_check "answer_dialog deny_once succeeds (the shipped parser reads the dialog)" \
-    c_answered "$rc" "$(printf '%s' "$out" | c_py 'd.get("choice")')"
-  if [ "$rc" -ne 0 ]; then
+  if [ "$C_AGENT" = codex ]; then
+    r_check "Codex deny_once refuses its unmeasured key" \
+      test "$rc" -ne 0
+    r_check "the marker file remains absent" c_stays "$C_WINDOW" c_marker_absent
+  else
+    r_check "answer_dialog deny_once succeeds (the shipped parser reads the dialog)" \
+      c_answered "$rc" "$(printf '%s' "$out" | c_py 'd.get("choice")')"
+  fi
+  if [ "$rc" -ne 0 ] && [ "$C_AGENT" != codex ]; then
     echo "canary: answer_dialog said: $(printf '%s' "$out" | c_py 'd.get("reason")')"
     seen_file="$R_WORK/seen.txt"
     printf '%s' "$out" | python3 -c 'import json, sys
@@ -533,7 +539,7 @@ except Exception:
     pass' > "$seen_file" 2>/dev/null
     [ -s "$seen_file" ] || cp "$C_SCREEN" "$seen_file"
     c_report "$seen_file"
-  else
+  elif [ "$rc" -eq 0 ]; then
     # The agent may go on (a retry, another tool); wait for it to settle, then look at the file.
     c_wait_state "$C_SETTLE_WAIT" >/dev/null
     r_check "the marker file does not exist after deny_once" c_stays "$C_WINDOW" c_marker_absent

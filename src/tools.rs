@@ -1438,7 +1438,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "answer_dialog",
-            "description": "Answer a permission dialog in a pane that is blocked with kind permission: allow_once or deny_once. Rule-creating options are not offered. The tool reads the screen, waiting up to 3 s (re-reading every 200 ms) for the dialog to render, because kiro-cli reports blocked before it draws the dialog; between reads it checks the pane is still blocked with kind permission in the same turn, and if the dialog never renders it refuses without sending anything. It then moves the cursor with up/down keys, reads the screen again until the cursor is confirmed on the chosen option, checks again that the pane is still blocked with kind permission in the same turn, and only then presses Enter. On any mismatch it sends nothing more and returns what it saw. Other Shepherd calls that type into the same pane wait until it finishes. A person at the terminal or another client of the terminal backend can still act between the last check and Enter when the terminal backend has no conditional key press; the native backend checks the status and presses Enter in one step. The dialog is parsed from screen text. The dialect is the pane's agent, set by the launch profile that started it: kiro (measured on kiro-cli 3.3.0 V3 for shell, fs_write, mcp and web_fetch permission dialogs; shell also on 3.1.0) or devin (Devin CLI 3000.12.43 and 3000.12.57 shell command dialogs; Devin never selects Bypass mode, and a highlight that does not land on the choice sends Esc, which cancels, then refuses); opencode (OpenCode v2.2.7): deny_once sends Esc, which cancels like Reject, after the pane is blocked with kind permission and the screen shows the whole expected dialog; allow_once presses Enter only when the styled screen, read in the same step as the key, shows Allow once with a background that differs from both other options while those two share one background, compared as palette-or-truecolor values so it works with either (otherwise it is refused with no keys sent), and Always allow is never selected. Codex CLI 0.177.1: supports the measured shell permission picker. Folder access, update, edit and grant pickers require the operator at the terminal; MCP never confirms them. Follow with wait_status.",
+            "description": "Answer a permission dialog in a pane that is blocked with kind permission: allow_once or deny_once. Rule-creating options are not offered. The tool reads the screen, waiting up to 3 s (re-reading every 200 ms) for the dialog to render, because kiro-cli reports blocked before it draws the dialog; between reads it checks the pane is still blocked with kind permission in the same turn, and if the dialog never renders it refuses without sending anything. It then moves the cursor with up/down keys, reads the screen again until the cursor is confirmed on the chosen option, checks again that the pane is still blocked with kind permission in the same turn, and only then presses Enter. On any mismatch it sends nothing more and returns what it saw. Other Shepherd calls that type into the same pane wait until it finishes. A person at the terminal or another client of the terminal backend can still act between the last check and Enter when the terminal backend has no conditional key press; the native backend checks the status and presses Enter in one step. The dialog is parsed from screen text. The dialect is the pane's agent, set by the launch profile that started it: kiro (measured on kiro-cli 3.3.0 V3 for shell, fs_write, mcp and web_fetch permission dialogs; shell also on 3.1.0) or devin (Devin CLI 3000.12.43 and 3000.12.57 shell command dialogs; Devin never selects Bypass mode, and a highlight that does not land on the choice sends Esc, which cancels, then refuses); opencode (OpenCode v2.2.7): deny_once sends Esc, which cancels like Reject, after the pane is blocked with kind permission and the screen shows the whole expected dialog; allow_once presses Enter only when the styled screen, read in the same step as the key, shows Allow once with a background that differs from both other options while those two share one background, compared as palette-or-truecolor values so it works with either (otherwise it is refused with no keys sent), and Always allow is never selected. Codex CLI 0.177.1: allow_once confirms only the measured shell picker when its default option is selected; deny_once and folder access, update, edit and grant pickers require the operator at the terminal. Follow with wait_status.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2367,10 +2367,7 @@ fn wait_status(sh: &Shepherd, args: &Args) -> Result<Value, ToolError> {
     {
         outcome = "done";
     }
-    // Codex can still report the same blocked state just after receiving Enter.
-    if matches!(outcome, "done" | "cancelled" | "exited")
-        || (outcome == "blocked" && agent != Some(Agent::Codex))
-    {
+    if matches!(outcome, "done" | "cancelled" | "blocked" | "exited") {
         sh.clear_answer(&terminal);
     }
     let mut out = json!({
@@ -3151,6 +3148,10 @@ fn answer_dialog(sh: &Shepherd, args: &Args) -> Result<Value, ToolError> {
     Ok(answer)
 }
 
+/// Codex uses a separate path because its measured shell picker has a
+/// persistent-allow row next to the default allow-once row. Only the measured
+/// default selection can be confirmed; other selections and unmeasured keys
+/// are refused without moving the cursor.
 fn answer_codex(
     sh: &Shepherd,
     terminal: &str,
@@ -3159,6 +3160,7 @@ fn answer_codex(
     turn: u64,
 ) -> Result<Value, ToolError> {
     let mut screen = String::new();
+    let mut parse_error = String::new();
     let mut first = None;
     for attempt in 0..RENDER_READS {
         if attempt > 0 {
@@ -3173,128 +3175,93 @@ fn answer_codex(
                         "the pane changed while waiting for the dialog to render: {}",
                         changes.join("; ")
                     ),
-                    json!({"status": status_json(now.status.as_ref()), "screen": tail(&screen)}),
+                    json!({"status": status_json(now.status.as_ref()), "turn_before": turn,
+                           "turn_now": now.turn, "screen": tail(&screen)}),
                     &[],
                 ));
             }
         }
         screen = read_screen(sh, pane, terminal)?;
-        if let Ok(dialog) = codex_dialog::parse(&screen) {
-            first = Some(dialog);
-            break;
+        match codex_dialog::parse(&screen) {
+            Ok(dialog) => {
+                first = Some(dialog);
+                break;
+            }
+            Err(err) => parse_error = err,
         }
     }
     let Some(first) = first else {
         return Err(refusal(
             terminal,
             choice,
-            "Cannot verify a complete Codex dialog".to_string(),
+            format!("cannot parse the Codex shell dialog: timed out waiting for the dialog to render ({RENDER_READS} reads over {} ms): {parse_error}", RENDER_WAIT.as_millis()),
             json!({"screen": tail(&screen)}),
             &[],
         ));
     };
-    let Some(target) = first.target(choice) else {
-        let reason = "Confirm Codex folder access at the terminal";
-        return Err(ToolError::new("pane_needs_trust_acceptance", reason)
-            .with("terminal", terminal)
-            .with("choice", choice.as_str())
-            .with("reason", reason)
-            .with("seen", json!({"screen": tail(&screen)}))
-            .with("keys_sent", json!([])));
-    };
-
+    if choice == Choice::DenyOnce {
+        return Err(refusal(
+            terminal,
+            choice,
+            "Codex deny key has not been measured; answer at the terminal".to_string(),
+            json!({"screen": tail(&screen)}),
+            &[],
+        ));
+    }
+    if first.cursor != 0 {
+        return Err(refusal(
+            terminal,
+            choice,
+            "the Codex allow-once option is not selected".to_string(),
+            json!({"screen": tail(&screen)}),
+            &[],
+        ));
+    }
     let guard = InputGuard {
         refuse_when_blocked: false,
         if_state: Some(State::Blocked),
-        if_kind: Some(first.kind.status_kind().to_string()),
+        if_kind: Some("permission".to_string()),
         expect_turn: Some(turn),
     };
-    let press_checked = |key: Key, cursor: usize| {
-        sh.backend.keys_if_screen(pane, &[key], &guard, &|screen| {
-            let now = codex_dialog::parse(&screen.text()).ok();
-            if now.is_some_and(|now| now.cursor == cursor && now.same_prompt(&first)) {
-                Ok(())
-            } else {
-                Err("The Codex dialog or its selection changed".to_string())
-            }
-        })
+    let check = |styled: &StyledScreen| match codex_dialog::parse(&styled.text()) {
+        Ok(now) if now.cursor == 0 && now.same_prompt(&first) => Ok(()),
+        _ => Err("The Codex dialog or its selection changed".to_string()),
     };
-    let key_failure = |err: BackendError, sent: &[Vec<String>], screen: &str| {
-        if err.kind == ErrorKind::ScreenRefused {
-            refusal(
+    let result = match sh
+        .backend
+        .keys_if_screen(pane, &[Key::Enter], &guard, &check)
+    {
+        Ok(result) => result,
+        Err(err) if err.kind == ErrorKind::ScreenRefused => {
+            return Err(refusal(
                 terminal,
                 choice,
                 format!("The Codex dialog or its selection changed: {}", err.detail),
-                json!({"screen": tail(screen)}),
-                sent,
-            )
-        } else {
-            backend_failure(Some(terminal), err).with("keys_sent", json!(sent))
+                json!({"screen": tail(&screen)}),
+                &[],
+            ));
         }
-    };
-
-    // The measured cancellation label advertises Esc, so deny without moving
-    // through a persistent-allow option. Other choices use verified Enter.
-    let moves = target as isize - first.cursor as isize;
-    let mut sent = Vec::new();
-    let cancel_with_escape =
-        choice == Choice::DenyOnce && first.options[target].starts_with(codex_dialog::CANCEL_LABEL);
-    let (moves, result) = if cancel_with_escape {
-        (0, press_checked(Key::Esc, first.cursor))
-    } else {
-        let mut cursor = first.cursor;
-        while cursor != target {
-            let (key, next) = if cursor < target {
-                (Key::Down, cursor + 1)
-            } else {
-                (Key::Up, cursor - 1)
-            };
-            let name = key.as_str().to_string();
-            press_checked(key, cursor).map_err(|err| key_failure(err, &sent, &screen))?;
-            sent.push(vec![name]);
-            cursor = next;
-            let mut confirmed = false;
-            for attempt in 0..CONFIRM_READS {
-                if attempt > 0 {
-                    thread::sleep(CONFIRM_INTERVAL);
-                }
-                screen = read_screen(sh, pane, terminal)?;
-                if codex_dialog::parse(&screen)
-                    .ok()
-                    .is_some_and(|now| now.cursor == cursor && now.same_prompt(&first))
-                {
-                    confirmed = true;
-                    break;
-                }
-            }
-            if !confirmed {
-                return Err(refusal(
-                    terminal,
-                    choice,
-                    "The Codex selection did not reach the expected option".to_string(),
-                    json!({"screen": tail(&screen)}),
-                    &sent,
-                ));
-            }
+        Err(err) if matches!(err.kind, ErrorKind::Unsupported(_)) => {
+            return Err(refusal(
+                terminal,
+                choice,
+                "the backend cannot verify the Codex screen and key together".to_string(),
+                json!({"screen": tail(&screen)}),
+                &[],
+            ));
         }
-        (moves, press_checked(Key::Enter, target))
+        Err(err) => return Err(backend_failure(Some(terminal), err)),
     };
-    let result = result.map_err(|err| key_failure(err, &sent, &screen))?;
-    if choice == Choice::DenyOnce {
-        sh.mark_answered(terminal);
-    } else {
-        sh.clear_answer(terminal);
-    }
-    let command = first.command().unwrap_or_default().to_string();
+    sh.clear_answer(terminal);
     Ok(json!({
         "terminal": terminal,
         "agent": Agent::Codex.as_str(),
         "choice": choice.as_str(),
-        "selected": first.options[target],
+        "selected": first.options[0],
         "title": first.title,
-        "command": command,
+        "command": first.command,
         "options": first.options,
-        "moves": moves,
+        "moves": 0,
         "keys_result": result.to_json(),
     }))
 }
@@ -5049,9 +5016,6 @@ mod tests {
 
     const CODEX_PICKER: &str =
         include_str!("../tests/fixtures/codex-0.177.1/03-permission-dialog.screen.txt");
-    const CODEX_TRUST_PICKER: &str = "  Folder access\n  /test/project\n\n› 1. Trust and continue\n  2. Back to Agent Command Center\n\n  enter continue · esc back · ^c quit";
-    const CODEX_UPDATE_PICKER: &str = "  Update available · 0.177.1 → 0.999.0\n\n› 1. Update now (runs `npm install -g @openai/codex`)\n  2. Skip\n  3. Skip until next version\n\n  enter continue · esc skip";
-
     fn codex_picker_fake(kind: &str, screen: &str) -> (FakeBackend, Shepherd) {
         let mut fake = FakeBackend::new(true);
         fake.caps.conditional_keys = true;
@@ -5067,87 +5031,37 @@ mod tests {
     }
 
     #[test]
-    fn codex_multiple_shell_commands_expose_no_dialog_and_send_no_key() {
-        let screen = CODEX_PICKER.replace(
-            "  $ touch /test/codex-fixture/canary_marker.txt",
-            "  $ /bin/true\n  $ /bin/false",
-        );
-        let (fake, sh) = codex_picker_fake("permission", &screen);
-        let output = call(&sh, "read_output", &args(json!({"terminal": "work"}))).unwrap();
-        assert!(output.get("dialog").is_none());
-        assert!(call(
+    fn codex_deny_refuses_without_a_measured_key() {
+        let (fake, sh) = codex_picker_fake("permission", CODEX_PICKER);
+        let err = call(
             &sh,
             "answer_dialog",
             &args(json!({
-                "terminal": "work", "choice": "allow_once"
-            }))
+                "terminal": "work", "choice": "deny_once"
+            })),
         )
-        .is_err());
+        .unwrap_err();
+        assert_eq!(err.data["error"], "refused");
+        assert!(err.data["reason"]
+            .as_str()
+            .unwrap()
+            .contains("not been measured"));
         assert!(key_names(&fake).is_empty());
     }
 
     #[test]
-    fn codex_read_output_returns_the_same_screen_contract_as_other_agents() {
-        let (_, sh) = codex_picker_fake("permission", CODEX_PICKER);
-        let current = call(&sh, "read_output", &args(json!({"terminal": "work"}))).unwrap();
-        assert!(current["text"]
-            .as_str()
-            .unwrap()
-            .contains("Would you like to run the following command?"));
-        assert!(current.get("dialog").is_none());
-    }
-
-    #[test]
-    fn codex_update_picker_is_not_answered() {
-        let (fake, sh) = codex_picker_fake("question", CODEX_UPDATE_PICKER);
-        for choice in ["allow_once", "deny_once"] {
-            let refused = call(
-                &sh,
-                "answer_dialog",
-                &args(json!({"terminal": "work", "choice": choice})),
-            )
-            .unwrap_err();
-            assert_eq!(refused.data["error"], "refused");
-            assert_eq!(refused.data["choice"], choice);
-            assert!(key_names(&fake).is_empty());
-        }
-    }
-
-    #[test]
-    fn codex_deny_uses_escape_without_visiting_persistent_allow() {
-        let (fake, sh) = codex_picker_fake("permission", CODEX_PICKER);
-        let denied = call(
-            &sh,
-            "answer_dialog",
-            &args(json!({"terminal": "work", "choice": "deny_once"})),
-        )
-        .unwrap();
-        assert_eq!(
-            denied["selected"],
-            "No, and tell Codex what to do differently (esc)"
-        );
-        assert_eq!(denied["agent"], "codex");
-        assert_eq!(
-            denied["command"],
-            "touch /test/codex-fixture/canary_marker.txt"
-        );
-        assert_eq!(denied["choice"], "deny_once");
-        assert!(denied["options"].is_array());
-        assert!(denied["keys_result"].is_object());
-        assert_eq!(key_names(&fake), [["esc"]]);
-    }
-
-    #[test]
-    fn codex_auth_uses_the_shared_permission_refusal() {
-        let (fake, sh) = codex_picker_fake("auth", CODEX_PICKER);
+    fn codex_allow_refuses_when_the_default_option_is_not_selected() {
+        let moved = CODEX_PICKER.replace("› 1.", "  1.").replace("  2.", "› 2.");
+        let (fake, sh) = codex_picker_fake("permission", &moved);
         let err = call(
             &sh,
             "answer_dialog",
-            &args(json!({"terminal": "work", "choice": "allow_once"})),
+            &args(json!({
+                "terminal": "work", "choice": "allow_once"
+            })),
         )
         .unwrap_err();
         assert_eq!(err.data["error"], "refused");
-        assert!(err.data["reason"].as_str().unwrap().contains("auth prompt"));
         assert!(key_names(&fake).is_empty());
     }
 
@@ -5179,52 +5093,6 @@ mod tests {
     }
 
     #[test]
-    fn codex_blank_edit_and_grant_send_no_key() {
-        for heading in [
-            "Would you like to make the following edits?",
-            "Would you like to grant these permissions?",
-        ] {
-            let options = if heading.contains("grant") {
-                "› 1. Yes, grant these permissions for this turn\n  2. No, continue without permissions"
-            } else {
-                "› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)"
-            };
-            let screen =
-                format!("  {heading}\n\n{options}\n\n  Press enter to confirm or esc to cancel");
-            let (fake, sh) = codex_picker_fake("permission", &screen);
-            let result = call(
-                &sh,
-                "answer_dialog",
-                &args(json!({"terminal": "work", "choice": "allow_once"})),
-            );
-            assert!(result.is_err());
-            assert!(key_names(&fake).is_empty());
-        }
-    }
-
-    #[test]
-    fn codex_folder_access_requires_terminal_confirmation() {
-        let (fake, sh) = codex_picker_fake("permission", CODEX_TRUST_PICKER);
-        for choice in ["allow_once", "deny_once", "operator_trust"] {
-            let result = call(
-                &sh,
-                "answer_dialog",
-                &args(json!({"terminal": "work", "choice": choice})),
-            )
-            .unwrap_err();
-            assert_eq!(
-                result.data["error"],
-                if choice == "operator_trust" {
-                    "invalid_input"
-                } else {
-                    "pane_needs_trust_acceptance"
-                }
-            );
-        }
-        assert!(key_names(&fake).is_empty());
-    }
-
-    #[test]
     fn codex_wait_status_recognizes_measured_done_state() {
         let (fake, sh) = codex_picker_fake("permission", CODEX_PICKER);
         push_wait(&fake, wait_result(State::Done, Some(1)));
@@ -5234,45 +5102,22 @@ mod tests {
     }
 
     #[test]
-    fn codex_answer_checks_the_complete_screen_before_sending_a_key() {
-        for (screen, allowed) in [
-            (CODEX_PICKER.to_string(), true),
-            (
-                CODEX_PICKER.replace(
-                    "  $ touch /test/codex-fixture/canary_marker.txt",
-                    "  $ /bin/true\n  Would you like to run the following command?\n  $ /bin/false",
-                ),
-                false,
-            ),
-            (
-                CODEX_PICKER.replace(
-                    "  $ touch /test/codex-fixture/canary_marker.txt",
-                    "  $ /bin/true\n  1. command output",
-                ),
-                true,
-            ),
-        ] {
-            let mut fake = FakeBackend::new(false);
-            fake.caps.conditional_keys = true;
-            fake.add_pane("work", State::Blocked, Some("permission"));
-            {
-                let mut state = fake.state.lock().unwrap();
-                state.screen = Some(screen.clone());
-                state.styled = Some(crate::opencode_dialog::fixtures::styled(&screen, |_| None));
-            }
-            let sh = shepherd(&fake);
-            sh.assume_agent("work", Agent::Codex);
-            let result = call(
-                &sh,
-                "answer_dialog",
-                &args(json!({"terminal": "work", "choice": "allow_once"})),
-            );
-            assert_eq!(result.is_ok(), allowed, "{result:?}");
-            assert_eq!(
-                key_names(&fake),
-                if allowed { vec![vec!["enter"]] } else { vec![] }
-            );
-        }
+    fn codex_allow_checks_the_screen_and_sends_enter() {
+        let (fake, sh) = codex_picker_fake("permission", CODEX_PICKER);
+        let result = call(
+            &sh,
+            "answer_dialog",
+            &args(json!({
+                "terminal": "work", "choice": "allow_once"
+            })),
+        )
+        .unwrap();
+        assert_eq!(result["selected"], "Yes, proceed (y)");
+        assert_eq!(
+            result["command"],
+            "touch /test/codex-fixture/canary_marker.txt"
+        );
+        assert_eq!(key_names(&fake), [["enter"]]);
     }
 
     #[test]

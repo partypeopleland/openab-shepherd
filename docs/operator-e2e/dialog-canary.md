@@ -31,9 +31,7 @@ For `kiro`, `devin`, `opencode` or `codex` (one per run):
    [`dialog-canary-check.py`](dialog-canary-check.py). For Kiro and OpenCode the reference is the
    committed fixture `tests/fixtures/replay/<agent>/03-permission-dialog.screen.txt` (Codex uses `tests/fixtures/codex-0.177.1/`); Devin has no
    fixture file, so the layout `src/devin_dialog.rs` defines is the reference.
-7. Calls `answer_dialog deny_once` and requires success. This goes through the production parser, so
-   the script and the shipped rule cannot disagree about what a dialog is. (For OpenCode the dialect
-   presses Esc; the tool does that.) It then requires that the marker file **does not exist**.
+7. Calls `answer_dialog deny_once`. Kiro, Devin and OpenCode require success through the production parser. Codex requires refusal because its deny key has not been measured; its committed fixture is checked against the production parser by `tests/dialog_canary.rs`. The marker file must **not exist**.
 8. Always calls `remove_pane`, stops the holder and deletes its throwaway directories.
 
 On a failure it prints a **drift report**: the installed version, the pinned version and the last 30

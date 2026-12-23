@@ -2884,10 +2884,10 @@ fn wait_for_dialog<T>(
     terminal: &str,
     choice: Choice,
     turn: u64,
-    name: &str,
     status: Option<&Value>,
-    parse: impl Fn(&str) -> Result<T, String>,
+    parser: (&str, impl Fn(&str) -> Result<T, String>),
 ) -> Result<(T, String), ToolError> {
+    let (name, parse) = parser;
     let mut screen = String::new();
     let mut parse_error = String::new();
     for attempt in 0..RENDER_READS {
@@ -3033,9 +3033,8 @@ fn answer_dialog(sh: &Shepherd, args: &Args) -> Result<Value, ToolError> {
         &terminal,
         choice,
         turn,
-        "permission dialog",
         Some(&status),
-        |screen| agent.parse_dialog(screen),
+        ("permission dialog", |screen| agent.parse_dialog(screen)),
     )?;
 
     // 3. Move the cursor. Kiro: all the moves at once, then one read. Devin:
@@ -3186,9 +3185,8 @@ fn answer_codex(
         terminal,
         choice,
         turn,
-        "Codex shell dialog",
         None,
-        codex_dialog::parse,
+        ("Codex shell dialog", codex_dialog::parse),
     )?;
     if first.cursor != 0 {
         return Err(refusal(
@@ -3269,9 +3267,8 @@ fn answer_opencode(
         terminal,
         choice,
         turn,
-        "permission dialog",
         None,
-        opencode_dialog::parse,
+        ("permission dialog", opencode_dialog::parse),
     )?;
     // Re-check, immediately before Esc, that the pane is still blocked on a
     // permission dialog in this turn. A backend with conditional keys also

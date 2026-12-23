@@ -343,7 +343,7 @@ mod tests {
         );
         assert!(parse(&multiple).is_err());
         let misleading = SHELL_SCREEN.replace("Yes, proceed (y)", "Yes, proceed (always)");
-        assert_eq!(parse(&misleading).unwrap().target(Choice::AllowOnce), None);
+        assert!(parse(&misleading).is_err());
         let multiline = SHELL_SCREEN.replace(
             "  $ /usr/bin/touch /test/marker",
             "  $ printf '%s'\n  '/test/marker'",

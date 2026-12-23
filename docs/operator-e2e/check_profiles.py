@@ -95,15 +95,16 @@ def check(path):
                 override = any(f == badflag or f.startswith(badflag + "=") for badflag in (
                     "--yolo", "--full-auto", "--approve-for-me",
                     "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"))
-                override |= f in ("-c", "-p", "--config", "--profile") or f.startswith(("-c=", "-p=", "--config=", "--profile="))
-                override |= f.startswith("-c") and not f.startswith("--") or f.startswith("-p") and not f.startswith("--")
-                if f in ("-a", "--ask-for-approval"):
+                override |= flag in ("-c", "-p") or (flag.startswith(("-c", "-p")) and not flag.startswith("--"))
+                override |= f in ("--config", "--profile", "--add-dir", "--enable", "--disable", "--search")
+                override |= f.startswith(("--config=", "--profile=", "--add-dir=", "--enable=", "--disable=", "--search="))
+                if flag == "-a" or f == "--ask-for-approval":
                     override |= nxt not in ("on-request", "untrusted")
-                elif f.startswith("--ask-for-approval=") or f.startswith("-a") and f != "-a":
+                elif f.startswith("--ask-for-approval=") or flag.startswith("-a") and flag != "-a":
                     override |= f.split("=", 1)[-1] not in ("on-request", "untrusted") and f[2:].lstrip("=") not in ("on-request", "untrusted")
-                if f in ("-s", "--sandbox"):
+                if flag == "-s" or f == "--sandbox":
                     override |= nxt not in ("read-only", "workspace-write")
-                elif f.startswith("--sandbox=") or f.startswith("-s") and f != "-s":
+                elif f.startswith("--sandbox=") or flag.startswith("-s") and flag != "-s":
                     override |= f.split("=", 1)[-1] not in ("read-only", "workspace-write") and f[2:].lstrip("=") not in ("read-only", "workspace-write")
                 if override:
                     bad(f"{at}: Codex approval, sandbox, config or profile override {flag!r} is refused")

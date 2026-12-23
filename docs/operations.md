@@ -653,7 +653,7 @@ program is:
 
 `agent` is `kiro`, `devin`, `opencode` or `codex`, the same names a profile's `agent` takes. It needs
 no new scope. It is refused with a profile (a profile fixes its agent) and with any value
-other than the three names (`invalid_input`). The pane then gets what a profile pane of
+other than the four names (`invalid_input`). The pane then gets what a profile pane of
 that agent gets: the dialect `answer_dialog` reads, the Devin `/yolo` refusal, the Devin
 trust-prompt close at start, the OpenCode answer handling and the Kiro trust-all
 guard. It does not get a profile's working-directory list, environment or credentials,

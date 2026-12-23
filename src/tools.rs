@@ -3812,7 +3812,6 @@ mod every_tests;
 mod tests {
     use super::*;
     use crate::backend::{ProgramStatus, Secret, WaitResult};
-    use crate::clients::{Caller, ProfileAccess, Scope};
     use crate::testutil::{FakeBackend, TempDir};
 
     fn args(value: Value) -> Args {

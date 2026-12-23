@@ -1021,8 +1021,8 @@ fn codex_option_value<'a>(
         tokens.get(i + 1).map(String::as_str)
     } else if let Some(value) = arg.strip_prefix(&format!("{long}=")) {
         Some(value)
-    } else if arg.starts_with(short) && arg.len() > short.len() {
-        Some(arg[short.len()..].trim_start_matches('='))
+    } else if let Some(rest) = arg.strip_prefix(short).filter(|rest| !rest.is_empty()) {
+        Some(rest.trim_start_matches('='))
     } else {
         None
     }
@@ -1031,6 +1031,7 @@ fn codex_option_value<'a>(
 fn codex_flag_refusal(tokens: &[String]) -> bool {
     let lower: Vec<String> = tokens.iter().map(|s| s.to_ascii_lowercase()).collect();
     lower.iter().enumerate().any(|(i, arg)| {
+        let original = &tokens[i];
         [
             "--dangerously-bypass-approvals-and-sandbox",
             "--yolo",
@@ -1040,18 +1041,30 @@ fn codex_flag_refusal(tokens: &[String]) -> bool {
         ]
         .iter()
         .any(|flag| arg.as_str() == *flag || arg.starts_with(&format!("{flag}=")))
-            || arg == "-c"
-            || arg.starts_with("-c") && !arg.starts_with("--")
-            || arg == "-p"
-            || arg.starts_with("-p") && !arg.starts_with("--")
+            || original == "-c"
+            || original.starts_with("-c") && !original.starts_with("--")
+            || original == "-p"
+            || original.starts_with("-p") && !original.starts_with("--")
             || arg == "--config"
             || arg.starts_with("--config=")
             || arg == "--profile"
             || arg.starts_with("--profile=")
-            || codex_option_value(&lower, i, "--ask-for-approval", "-a")
-                .is_some_and(|v| !matches!(v, "on-request" | "untrusted"))
-            || codex_option_value(&lower, i, "--sandbox", "-s")
-                .is_some_and(|v| !matches!(v, "read-only" | "workspace-write"))
+            || matches!(
+                arg.as_str(),
+                "--add-dir" | "--enable" | "--disable" | "--search"
+            )
+            || ["--add-dir=", "--enable=", "--disable=", "--search="]
+                .iter()
+                .any(|flag| arg.starts_with(flag))
+            || codex_option_value(tokens, i, "--ask-for-approval", "-a").is_some_and(|v| {
+                !matches!(v.to_ascii_lowercase().as_str(), "on-request" | "untrusted")
+            })
+            || codex_option_value(tokens, i, "--sandbox", "-s").is_some_and(|v| {
+                !matches!(
+                    v.to_ascii_lowercase().as_str(),
+                    "read-only" | "workspace-write"
+                )
+            })
     })
 }
 
@@ -1509,6 +1522,10 @@ mod tests {
             vec!["sh", "-c", "codex -a 'never'"],
             vec!["sh", "-c", "codex\t-a\tnever"],
             vec!["codex", "-a", "on-failure"],
+            vec!["codex", "--add-dir", "/tmp"],
+            vec!["codex", "--enable", "dangerous_feature"],
+            vec!["codex", "--disable=guard"],
+            vec!["codex", "--search"],
         ] {
             assert!(
                 check_agent_argv(Agent::Codex, &argv(&args)).is_err(),
@@ -1516,6 +1533,8 @@ mod tests {
             );
         }
         assert!(check_agent_argv(Agent::Codex, &argv(&["codex", "-a", "on-request"])).is_ok());
+        assert!(check_agent_argv(Agent::Codex, &argv(&["codex", "-C", "/tmp"])).is_ok());
+        assert!(check_agent_argv(Agent::Codex, &argv(&["codex", "--cd", "/tmp"])).is_ok());
         assert!(check_agent_argv(
             Agent::Codex,
             &argv(&[

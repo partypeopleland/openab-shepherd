@@ -152,7 +152,7 @@ fn call_tool(
             return Ok(tool_result(Err(unavailable.to_tool_error())));
         }
     }
-    let outcome = tools::call_authenticated(sh, caller, name, &args);
+    let outcome = tools::call_as(sh, caller.client(), name, &args);
     if let Some(audit) = audit {
         audit.after(caller.client(), name, &args, &outcome);
     }
@@ -745,7 +745,10 @@ mod issue4_pr1_mcp {
     #[test]
     fn codex_picker_mcp_refuses_spoofing_and_audit_omits_screen_content() {
         const CANARY: &str = "CANARY-codex-command-91e4";
-        let screen = format!("  Would you like to run the following command?\n\n  $ {CANARY}\n  1. numbered command output\n\n› 1. Yes, proceed\n  2. No, and tell Codex what to do differently\n\n  Press enter to confirm or esc to cancel");
+        let screen = crate::codex_dialog::fixtures::shell_with_command(CANARY).replace(
+            &format!("  $ {CANARY}"),
+            &format!("  $ {CANARY}\n  1. numbered command output"),
+        );
         for spoofed in [false, true] {
             let mut fake = FakeBackend::new(false);
             fake.caps.conditional_keys = true;

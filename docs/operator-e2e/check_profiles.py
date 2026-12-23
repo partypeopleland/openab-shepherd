@@ -3,12 +3,12 @@
 (parse, parse_profile, check_file, LaunchPolicy::load). A re-implementation
 for an early warning; the server's own check is the authority. Reads the file
 only. Usage: check_profiles.py FILE [--expect-refused]"""
-import json, os, re, stat, sys
+import json, os, re, shlex, stat, sys
 
 FILE_KEYS = {"allow_arbitrary_command", "profiles"}
 PROFILE_KEYS = {"name", "agent", "permission_mode", "allow_bypass", "argv",
                 "extra_args", "cwds", "env"}
-AGENTS = {"kiro", "devin", "opencode"}
+AGENTS = {"kiro", "devin", "opencode", "codex"}
 MODES = {"normal", "accept-edits", "bypass"}
 errors = []
 
@@ -67,7 +67,7 @@ def check(path):
         agent = p.get("agent", "kiro")
         mode = p.get("permission_mode", "normal")
         if agent not in AGENTS:
-            bad(f"{at}: agent must be kiro, devin or opencode")
+            bad(f"{at}: agent must be kiro, devin, opencode or codex")
         if mode not in MODES:
             bad(f"{at}: permission_mode must be normal, accept-edits or bypass")
         runs_oc = any("opencode" in a.lower() for a in allargs)
@@ -76,8 +76,37 @@ def check(path):
                 la = a.lower()
                 if "--auto" in la or "autoaccept" in la or "auto-accept" in la:
                     bad(f"{at}: argv/extra_args may not pass {a} for opencode (auto-approve refused)")
-        if agent == "opencode" and mode != "normal":
-            bad(f"{at}: permission_mode must be normal for opencode")
+        if agent in ("opencode", "codex") and mode != "normal":
+            bad(f"{at}: permission_mode must be normal for {agent}")
+        # Mirror the server's Codex token guard for an early operator warning.
+        try:
+            words = [word for arg in allargs for word in shlex.split(arg.replace(";", " "))]
+        except ValueError:
+            words = allargs
+        codex_at = next((j for j, word in enumerate(words)
+                         if os.path.basename(word).lower() in ("codex", "codex.exe")), None)
+        if agent == "codex" or codex_at is not None:
+            if any(any(c in arg for c in ("$", "`", "\\")) for arg in allargs):
+                bad(f"{at}: Codex shell expansion syntax is refused")
+            flags = words[(codex_at + 1 if codex_at is not None else 1):]
+            for j, flag in enumerate(flags):
+                f = flag.lower()
+                nxt = flags[j + 1].lower() if j + 1 < len(flags) else ""
+                override = any(f == badflag or f.startswith(badflag + "=") for badflag in (
+                    "--yolo", "--full-auto", "--approve-for-me",
+                    "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"))
+                override |= f in ("-c", "-p", "--config", "--profile") or f.startswith(("-c=", "-p=", "--config=", "--profile="))
+                override |= f.startswith("-c") and not f.startswith("--") or f.startswith("-p") and not f.startswith("--")
+                if f in ("-a", "--ask-for-approval"):
+                    override |= nxt not in ("on-request", "untrusted")
+                elif f.startswith("--ask-for-approval=") or f.startswith("-a") and f != "-a":
+                    override |= f.split("=", 1)[-1] not in ("on-request", "untrusted") and f[2:].lstrip("=") not in ("on-request", "untrusted")
+                if f in ("-s", "--sandbox"):
+                    override |= nxt not in ("read-only", "workspace-write")
+                elif f.startswith("--sandbox=") or f.startswith("-s") and f != "-s":
+                    override |= f.split("=", 1)[-1] not in ("read-only", "workspace-write") and f[2:].lstrip("=") not in ("read-only", "workspace-write")
+                if override:
+                    bad(f"{at}: Codex approval, sandbox, config or profile override {flag!r} is refused")
         if agent == "devin":
             if any(a == "--permission-mode" or a.startswith("--permission-mode=") for a in allargs):
                 bad(f"{at}: --permission-mode may not be in argv/extra_args for devin")

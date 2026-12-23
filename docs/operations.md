@@ -55,7 +55,8 @@ later is a contained change.
 | `src/dialog.rs` | Text parser for the kiro-cli permission dialog |
 | `src/devin_dialog.rs` | Text parser for the Devin CLI permission dialog |
 | `src/opencode_dialog.rs` | Text parser for the OpenCode permission dialog and the styled-cell highlight check |
-| `src/agent.rs` | The agents a profile can name (`kiro`, `devin`, `opencode`), their dialects, and `permission_mode` |
+| `src/codex_dialog.rs` | Codex 0.177.1 measured shell picker parser; folder trust remains at the terminal |
+| `src/agent.rs` | The agents a profile can name (`kiro`, `devin`, `opencode`, `codex`), their dialects, and `permission_mode` |
 | `src/panelock.rs` | The per-pane lock that serializes calls typing into one pane |
 | `src/mcp.rs` | MCP message handling |
 | `src/http.rs` | Loopback Host check, bearer auth, POST handling |
@@ -194,7 +195,7 @@ profiles and is at most 1 MiB.
   caller-chosen `argv` or `line` (and `env`). Such a pane never gets a profile's
   environment, whatever program it runs. A caller can also declare which agent that
   program is with `start_pane`'s `agent` field (see [Declaring an agent](#declaring-an-agent-for-an-argv-or-line-pane)).
-- `agent` (optional, default `kiro`): `kiro`, `devin` or `opencode`. It decides which permission
+- `agent` (optional, default `kiro`): `kiro`, `devin`, `opencode` or `codex`. It decides which permission
   dialog `answer_dialog` reads for panes this profile starts, and, for `devin`, the
   launch flag below. For `opencode`, `answer_dialog` sends Esc for `deny_once` and presses Enter for `allow_once` only after
   it verifies the highlight from styled cells (see [opencode.md](opencode.md)), and its profiles must use `permission_mode` `normal`. A pane started any other way has no agent (unless an `argv` or `line` start declares one, see [Declaring an agent](#declaring-an-agent-for-an-argv-or-line-pane)), so `answer_dialog`
@@ -338,7 +339,7 @@ backend. Calls after the lookup use the pane's internal id. `send_input`,
 
 | MCP tool | Backend calls | Parameters | Result |
 |----------|---------------|------------|--------|
-| `start_pane` | `run` | `profile` (a [launch profile](#launch-profiles)), `cwd` (one the profile allows), `name` (optional; generated when missing), `extra_args` (optional list of flags appended after the profile's arguments; needs `start:args`, see [Call-level `extra_args`](#call-level-extra_args-for-a-profile-start)); or, only with `allow_arbitrary_command`, `argv` or `line` (exactly one), `agent` (optional: `kiro`, `devin` or `opencode`), `cwd`, `name`, `env` (optional object, this pane only) | a [pane object](#pane-object) |
+| `start_pane` | `run` | `profile` (a [launch profile](#launch-profiles)), `cwd` (one the profile allows), `name` (optional; generated when missing), `extra_args` (optional list of flags appended after the profile's arguments; needs `start:args`, see [Call-level `extra_args`](#call-level-extra_args-for-a-profile-start)); or, only with `allow_arbitrary_command`, `argv` or `line` (exactly one), `agent` (optional: `kiro`, `devin`, `opencode` or `codex`), `cwd`, `name`, `env` (optional object, this pane only) | a [pane object](#pane-object) |
 | `send_input` | `get` (twice), `send` | `terminal`, `text` | `terminal`, `turn`, `started`, `status` (a state word or null); on refusal, error `pane_blocked` with `kind` |
 | `read_output` | `get`, `read` | `terminal`, `lines` (0 to 10000) | `text` (escapes stripped), `complete`, `source` (`screen`, `history`, `stitched`, or `other`), `reason` (why only the screen was read: `blocked`, `other`, or null) |
 | `get_status` | `get` | `terminal` | a [pane object](#pane-object) plus `terminal` |
@@ -650,7 +651,7 @@ program is:
 {"argv": ["kiro-cli", "chat", "--trust-workspace"], "agent": "kiro", "cwd": "/work/demo"}
 ```
 
-`agent` is `kiro`, `devin` or `opencode`, the same names a profile's `agent` takes. It needs
+`agent` is `kiro`, `devin`, `opencode` or `codex`, the same names a profile's `agent` takes. It needs
 no new scope. It is refused with a profile (a profile fixes its agent) and with any value
 other than the three names (`invalid_input`). The pane then gets what a profile pane of
 that agent gets: the dialect `answer_dialog` reads, the Devin `/yolo` refusal, the Devin
@@ -1201,18 +1202,23 @@ Everything not allowed is denied, and a tool with no scope mapping is denied.
 | `dialog` | `answer_dialog` |
 | `remove` | `remove_pane` |
 | `attach` | Watching a pane's stream as a viewer (reserved: the attach surface is not in this release) |
-| `attach:write` | Relaying an explicit human Codex trust choice (also needs `dialog`). Interactive attach is reserved |
+| `attach:write` | Interactive attach writing (reserved: the attach surface is not in this release) |
 | `lease:preempt` | `draft_clear`; taking the input lease from a person who holds it (the second part is reserved, as `attach`) |
 | `routine` | `routine_create`, `routine_list`, `routine_update`, `routine_delete` |
 
-Codex `answer_dialog` supports the measured 0.177.1 pickers only. It also requires
-an OSC 7501 `blocked` status with the matching `permission` or `question` kind;
-the visible menu alone is insufficient. Launch profiles and arbitrary Codex starts
-refuse approval and sandbox bypass flags. Assign `attach:write` only to an
-authenticated human client: trust relay requires that scope, `dialog`, a
-`choice_source` matching its client ID, the visible option and the exact
-displayed trust directory. Run the [Codex dialog canary](operator-e2e/dialog-canary.md)
-before relying on a different CLI version or status integration.
+Codex `answer_dialog` supports measured 0.177.1 shell permission and update pickers
+only. Folder access and other permission pickers must be confirmed by the operator
+at the terminal; MCP cannot answer them. Both `send_input` and `answer_dialog`
+require OSC 7501 status. Codex CLI 0.177.1 was observed sending native
+`idle`, `working`, `blocked:permission` and (in a no-tool turn) `done`
+reports in measured PTY captures;
+other versions and update or trust status kinds are not yet measured. Launch
+profiles and arbitrary Codex starts reject approval and
+sandbox bypass flags. `-c`/`--config` and `-p`/`--profile` are rejected in full
+because external configuration can change approval and sandbox settings; the
+server does not inspect default config files or environment variables. Run the
+[Codex dialog canary](operator-e2e/dialog-canary.md) before relying on a
+different CLI version or status integration.
 
 - A `start_pane` call that names a `profile` needs `start` and the profile on the
   list. A call with `argv` or `line` (the key present counts, even as `null`) needs
@@ -1396,7 +1402,7 @@ build host needs `sh`, `cat`, `printf`, `env` and `ls`.
 
 The tool contract is pinned by `tests/tool_schema_snapshot.rs`. It compares the tool names and input schemas that `tools/list` reports with `tests/snapshots/tool_schemas.json`. A change to a tool name, argument, type, bound or argument description fails the test until the snapshot is regenerated with `UPDATE_SNAPSHOTS=1 cargo test --test tool_schema_snapshot` and committed in the same PR, so the contract change shows in review. The variable is ignored when `CI` is set. Result fields are not snapshotted: they are documented only as prose in [Tools](#tools), not in a machine-readable form.
 
-The operator end-to-end runbook, which drives real Devin and OpenCode panes through the MCP tools, is in [`docs/operator-e2e/`](operator-e2e/README.md). The restart-survival scripts (kill the server mid-dialog, SIGUSR2, service restart, the version loop, the routine after a restart) are in [`docs/operator-e2e/restart-survival.md`](operator-e2e/restart-survival.md). The dynamic-routine checks (create, skip while working, restart, downtime, audit, profile change, audit failure, expiry) are in [`docs/operator-e2e/routine-dynamic.md`](operator-e2e/routine-dynamic.md). The trusted-client checks (`extra_args` behind `start:args`, `agent` on argv starts, the Kiro trust-all guard, the audit fields) are in [`docs/operator-e2e/trusted-client.md`](operator-e2e/trusted-client.md). The dialog drift canary (one prompt per agent: does the installed Kiro, Devin or OpenCode CLI's permission dialog still parse with the shipped rule, checked through `answer_dialog deny_once`) is in [`docs/operator-e2e/dialog-canary.md`](operator-e2e/dialog-canary.md). Agents never run any of these sets: they start the real server.
+The operator end-to-end runbook, which drives real Devin and OpenCode panes through the MCP tools, is in [`docs/operator-e2e/`](operator-e2e/README.md). The restart-survival scripts (kill the server mid-dialog, SIGUSR2, service restart, the version loop, the routine after a restart) are in [`docs/operator-e2e/restart-survival.md`](operator-e2e/restart-survival.md). The dynamic-routine checks (create, skip while working, restart, downtime, audit, profile change, audit failure, expiry) are in [`docs/operator-e2e/routine-dynamic.md`](operator-e2e/routine-dynamic.md). The trusted-client checks (`extra_args` behind `start:args`, `agent` on argv starts, the Kiro trust-all guard, the audit fields) are in [`docs/operator-e2e/trusted-client.md`](operator-e2e/trusted-client.md). The dialog drift canary (one prompt per agent: does the installed Kiro, Devin, OpenCode or Codex CLI's permission dialog still parse with the shipped rule, checked through `answer_dialog deny_once`) is in [`docs/operator-e2e/dialog-canary.md`](operator-e2e/dialog-canary.md). Agents never run any of these sets: they start the real server.
 
 ## CI
 
@@ -1640,7 +1646,7 @@ try to update itself at run time).
   every pane. With a clients file, scopes limit what a client may do, but a client
   with `control` or `remove` can still act on every pane (see
   [Clients, scopes and the audit log](#clients-scopes-and-the-audit-log)).
-- **Permission dialogs: text parsing, three agents.** `answer_dialog` parses the dialog
+- **Permission dialogs: text parsing, four agents.** `answer_dialog` parses the dialog
   from screen text, for the pane's agent. Kiro dialogs were measured on kiro-cli 3.3.0
   (V3 engine); shell dialogs were also measured on 3.1.0. Devin
   is tested against the layouts measured on Devin CLI 3000.12.43 and 3000.12.57 for shell commands

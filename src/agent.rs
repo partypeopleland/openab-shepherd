@@ -52,7 +52,7 @@ impl Agent {
             }),
             Self::Devin => devin_dialog::parse(screen),
             Self::OpenCode => Err(unmeasured(self)),
-            Self::Codex => Err("Codex uses its own picker parser".to_string()),
+            Self::Codex => Err(unmeasured(self)),
         }
     }
 
@@ -71,7 +71,7 @@ impl Agent {
 /// The refusal for an agent the generic cursor-moving path does not serve.
 pub fn unmeasured(agent: Agent) -> String {
     format!(
-        "the {} permission dialog has no cursor to read from screen text, so the generic dialect does not apply",
+        "the {} permission dialog uses a separate answer path, so the generic dialect does not apply",
         agent.as_str()
     )
 }
@@ -151,7 +151,7 @@ mod tests {
         }
         let err = Agent::OpenCode.parse_dialog("Allow once\n").unwrap_err();
         assert!(
-            err.contains("opencode permission dialog has no cursor"),
+            err.contains("opencode permission dialog uses a separate answer path"),
             "{err}"
         );
     }
@@ -161,6 +161,7 @@ mod tests {
         assert_eq!(Agent::parse("kiro"), Some(Agent::Kiro));
         assert_eq!(Agent::parse("devin"), Some(Agent::Devin));
         assert_eq!(Agent::parse("opencode"), Some(Agent::OpenCode));
+        assert_eq!(Agent::parse("codex"), Some(Agent::Codex));
         for other in ["Devin", "OpenCode", "open-code", "", "devin "] {
             assert_eq!(Agent::parse(other), None, "{other}");
         }

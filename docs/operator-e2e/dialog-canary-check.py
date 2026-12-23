@@ -40,6 +40,7 @@ LOGIN_PATTERNS = [
     r"not logged in",
     r"please (log|sign) ?in",
     r"kiro-cli login",
+    r"codex login",
     r"devin auth login",
     r"opencode auth login",
     r"open (this|the following) (url|link)",
@@ -60,28 +61,42 @@ def skeleton(agent, screen):
 
 
 def _codex(lines):
+    # Match the Rust parser's final paragraph and complete footer rules.
+    while lines and not lines[-1].strip():
+        lines.pop()
     rows = [line.strip() for line in lines]
     heads = [i for i, row in enumerate(rows) if row == CODEX_HEADING]
     if len(heads) != 1 or not rows or rows[-1] != CODEX_FOOTER:
         raise Mismatch("Codex heading or footer is missing or ambiguous")
     body = lines[heads[0] + 1:-1]
-    commands = [line.strip()[2:] for line in body if line.strip().startswith("$ ")]
-    if len(commands) != 1:
-        raise Mismatch("expected exactly one Codex shell command")
+    end = len(body)
+    while end and not body[end - 1].strip():
+        end -= 1
+    first = end
+    while first and (re.match(r"^(› |  )\d+\. ", body[first - 1])
+                     or body[first - 1].startswith("     ")):
+        first -= 1
+    if not first or first == end or body[first - 1].strip():
+        raise Mismatch("Codex option paragraph is missing")
     options = []
     cursors = 0
-    for line in body:
+    for line in body[first:end]:
         match = re.match(r"^(› |  )(\d+)\. (.*)$", line)
         if match:
             if int(match.group(2)) != len(options) + 1:
                 raise Mismatch("Codex options are not consecutive")
             cursors += match.group(1) == "› "
             options.append(match.group(3))
-    if len(options) != 3:
-        raise Mismatch("expected three Codex options")
-    names = [next((want for want in CODEX_OPTIONS if row.startswith(want)), row)
-             for row in options]
-    return {"heading": CODEX_HEADING, "tool": "$", "options": names,
+        elif line.startswith("     ") and options:
+            options[-1] += " " + line.strip()
+        else:
+            raise Mismatch("invalid Codex option continuation")
+    commands = [line.strip()[2:] for line in body[:first] if line.strip().startswith("$ ")]
+    if len(commands) != 1:
+        raise Mismatch("expected exactly one Codex shell command")
+    if len(options) != 3 or options[0] not in ("Yes, proceed", "Yes, proceed (y)") or not options[1].startswith("Yes, and don't ask again") or options[2] not in ("No, and tell Codex what to do differently", "No, and tell Codex what to do differently (esc)"):
+        raise Mismatch("unrecognized Codex shell options")
+    return {"heading": CODEX_HEADING, "tool": "$", "options": list(CODEX_OPTIONS),
             "cursors": cursors, "command": commands[0]}
 
 

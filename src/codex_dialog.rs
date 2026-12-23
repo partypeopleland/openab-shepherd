@@ -1,25 +1,22 @@
 //! Visible Codex CLI 0.177.1 pickers. The caller also checks the OSC 7501 status.
 
 use crate::dialog::Choice;
-use serde_json::{json, Value};
 
-pub(crate) const CANCEL_LABEL: &str = "No, and tell Codex what to do differently";
+pub const CANCEL_LABEL: &str = "No, and tell Codex what to do differently";
 
-const SHELL: &str = "Would you like to run the following command?";
-const GRANT: &str = "Would you like to grant these permissions?";
-const EDIT: &str = "Would you like to make the following edits?";
-const TRUST: &str = "Folder access";
-const UPDATE: &str = "Update available · ";
+pub const SHELL: &str = "Would you like to run the following command?";
+pub const TRUST: &str = "Folder access";
+pub const UPDATE: &str = "Update available · ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     Permission,
     Trust,
     Update,
 }
 
 impl Kind {
-    pub(crate) fn status_kind(self) -> &'static str {
+    pub fn status_kind(self) -> &'static str {
         match self {
             Self::Permission | Self::Trust => "permission",
             Self::Update => "question",
@@ -28,23 +25,20 @@ impl Kind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Dialog {
+pub struct CodexDialog {
     pub kind: Kind,
     pub title: String,
-    subject: String,
+    pub subject: String,
     trust_directory: Option<String>,
     pub options: Vec<String>,
     pub cursor: usize,
 }
 
-impl Dialog {
-    pub(crate) fn target(&self, choice: Choice) -> Option<usize> {
+impl CodexDialog {
+    pub fn target(&self, choice: Choice) -> Option<usize> {
         let labels: &[&str] = match (self.kind, self.title.as_str(), choice) {
-            (Kind::Trust, _, _)
-            | (Kind::Update, _, Choice::AllowOnce)
-            | (Kind::Permission, EDIT | GRANT, Choice::AllowOnce) => return None,
+            (Kind::Trust, _, _) | (Kind::Update, _, Choice::AllowOnce) => return None,
             (Kind::Update, _, Choice::DenyOnce) => &["Skip"],
-            (_, GRANT, Choice::DenyOnce) => &["No, continue without permissions"],
             (_, _, Choice::AllowOnce) => &["Yes, proceed"],
             (_, _, Choice::DenyOnce) => {
                 // Prefer a plain denial when the app server offers one.
@@ -65,61 +59,22 @@ impl Dialog {
         })
     }
 
-    pub(crate) fn trust_target(&self, selection: &str, directory: &str) -> Option<usize> {
-        if self.kind != Kind::Trust || self.trust_directory.as_deref() != Some(directory) {
-            return None;
-        }
-        self.options.iter().position(|option| option == selection)
-    }
-
-    pub(crate) fn same_prompt(&self, other: &Self) -> bool {
+    pub fn same_prompt(&self, other: &Self) -> bool {
         self.kind == other.kind
             && self.title == other.title
             && self.subject == other.subject
             && self.trust_directory == other.trust_directory
             && self.options == other.options
     }
-
-    pub(crate) fn to_json(&self) -> Value {
-        let command = if self.title == SHELL {
-            self.subject
-                .split_once("\n$ ")
-                .map(|(_, command)| command)
-                .or_else(|| self.subject.strip_prefix("$ "))
-                .expect("a parsed shell picker has exactly one command")
-        } else {
-            &self.subject
-        };
-        let kind = match self.kind {
-            Kind::Permission => "permission",
-            Kind::Trust => "trust",
-            Kind::Update => "update",
-        };
-        let mut out = json!({
-            "agent": "codex",
-            "kind": kind,
-            "title": self.title,
-            "command": command,
-            "options": self.options,
-            "cursor": self.cursor,
-            "default_option": 0,
-            "requires_operator_confirmation": self.kind == Kind::Trust,
-            "choices": {
-                "allow_once": self.target(Choice::AllowOnce),
-                "deny_once": self.target(Choice::DenyOnce),
-            },
-        });
-        if self.kind == Kind::Trust {
-            out["choice_source"] = json!("authenticated_operator");
-            out["expected_directory"] = json!(self.trust_directory);
-        }
-        out
-    }
 }
 
 /// Require the complete visible picker. Scrollback and partially drawn menus
 /// cannot supply either the heading or the footer.
-pub(crate) fn parse(screen: &str) -> Option<Dialog> {
+pub fn parse(screen: &str) -> Result<CodexDialog, String> {
+    parse_inner(screen).ok_or_else(|| "incomplete or unrecognized Codex picker".to_string())
+}
+
+fn parse_inner(screen: &str) -> Option<CodexDialog> {
     let mut lines: Vec<&str> = screen.trim_end().lines().collect();
     let footer = lines.pop()?.trim();
     let kind = match footer {
@@ -129,7 +84,7 @@ pub(crate) fn parse(screen: &str) -> Option<Dialog> {
         _ => return None,
     };
     let mut headings = lines.iter().enumerate().filter(|(_, line)| match kind {
-        Kind::Permission => matches!(line.trim(), SHELL | GRANT | EDIT),
+        Kind::Permission => line.trim() == SHELL,
         Kind::Trust => line.trim() == TRUST,
         Kind::Update => line.trim().starts_with(UPDATE),
     });
@@ -178,10 +133,14 @@ pub(crate) fn parse(screen: &str) -> Option<Dialog> {
     let mut trust_directory = None;
     let subject = match kind {
         Kind::Permission => {
-            if options.len() < 2
-                || (title == SHELL
-                    && subject.iter().filter(|line| line.starts_with("$ ")).count() != 1)
-                || ((title == EDIT || title == GRANT) && subject.is_empty())
+            if options.len() != 3
+                || !matches!(options[0].as_str(), "Yes, proceed" | "Yes, proceed (y)")
+                || !options[1].starts_with("Yes, and don't ask again")
+                || !matches!(
+                    options[2].as_str(),
+                    CANCEL_LABEL | "No, and tell Codex what to do differently (esc)"
+                )
+                || subject.iter().filter(|line| line.starts_with("$ ")).count() != 1
             {
                 return None;
             }
@@ -229,7 +188,7 @@ pub(crate) fn parse(screen: &str) -> Option<Dialog> {
             String::new()
         }
     };
-    Some(Dialog {
+    Some(CodexDialog {
         kind,
         title: title.to_string(),
         subject,
@@ -252,6 +211,16 @@ fn option(line: &str) -> Option<(usize, bool, &str)> {
         .or_else(|| line.strip_prefix("  "))?;
     let (index, label) = row.split_once(". ")?;
     Some((index.parse().ok()?, selected, label))
+}
+
+#[cfg(test)]
+pub mod fixtures {
+    pub const SHELL_SCREEN: &str =
+        include_str!("../tests/fixtures/codex-0.177.1/03-permission-dialog.screen.txt");
+
+    pub fn shell_with_command(command: &str) -> String {
+        SHELL_SCREEN.replace("touch /test/codex-fixture/canary_marker.txt", command)
+    }
 }
 
 #[cfg(test)]
@@ -299,19 +268,25 @@ mod tests {
         assert_eq!(first.kind, Kind::Permission);
         assert_eq!(first.target(Choice::AllowOnce), Some(0));
         assert_eq!(first.target(Choice::DenyOnce), Some(2));
-        assert_eq!(first.to_json()["command"], "/usr/bin/touch /test/marker");
+        assert_eq!(
+            first.subject.split_once("$ ").unwrap().1,
+            "/usr/bin/touch /test/marker"
+        );
         let moved = SHELL_SCREEN.replace("› 1.", "  1.").replace("  2.", "› 2.");
         let moved = parse(&moved).unwrap();
         assert!(moved.same_prompt(&first));
         assert_eq!(moved.cursor, 1);
-        assert_eq!(moved.to_json()["default_option"], 0);
     }
 
     #[test]
-    fn codex_recorded_shell_fixture_matches_the_parser() {
-        let screen = include_str!("../tests/fixtures/replay/codex/03-permission-dialog.screen.txt");
+    fn measured_shell_fixture_matches_the_parser() {
+        let screen =
+            include_str!("../tests/fixtures/codex-0.177.1/03-permission-dialog.screen.txt");
         let parsed = parse(screen).unwrap();
-        assert_eq!(parsed.to_json()["command"], "touch /test/canary_marker.txt");
+        assert_eq!(
+            parsed.subject.split_once("$ ").unwrap().1,
+            "touch /test/codex-fixture/canary_marker.txt"
+        );
         assert_eq!(parsed.target(Choice::AllowOnce), Some(0));
         assert_eq!(parsed.target(Choice::DenyOnce), Some(2));
     }
@@ -319,48 +294,34 @@ mod tests {
     #[test]
     fn codex_trust_requires_human_input_and_update_only_allows_skip() {
         let trust = parse(TRUST_SCREEN).unwrap();
-        assert_eq!(trust.to_json()["choice_source"], "authenticated_operator");
-        assert_eq!(
-            trust.trust_target("Trust and continue", "/test/empty"),
-            Some(0)
-        );
-        assert_eq!(trust.trust_target("Trust and continue", "/test"), None);
-        let parent = TRUST_SCREEN.replace("/test/empty", "/test/empty\n\n  Note: You’re in a subdirectory of a Git project. Trusting will apply to the repository root:\n  /test");
-        let parent = parse(&parent).unwrap();
-        assert_eq!(parent.trust_target("Trust and continue", "/test"), Some(0));
-        assert_eq!(
-            parent.trust_target("Trust and continue", "/test/empty"),
-            None
-        );
-        assert_eq!(trust.to_json()["requires_operator_confirmation"], true);
+        assert_eq!(trust.kind, Kind::Trust);
         assert_eq!(trust.target(Choice::AllowOnce), None);
         assert_eq!(trust.target(Choice::DenyOnce), None);
+        let parent = TRUST_SCREEN.replace("/test/empty", "/test/empty\n\n  Note: You’re in a subdirectory of a Git project. Trusting will apply to the repository root:\n  /test");
+        assert_eq!(parse(&parent).unwrap().kind, Kind::Trust);
         let update = parse(UPDATE_SCREEN).unwrap();
         assert_eq!(update.target(Choice::AllowOnce), None);
         assert_eq!(update.target(Choice::DenyOnce), Some(1));
     }
 
     #[test]
-    fn codex_refuses_empty_edit_and_grant_subjects() {
+    fn codex_refuses_unmeasured_edit_and_grant_pickers() {
         let edit = "  Would you like to make the following edits?\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel";
         let grant = "  Would you like to grant these permissions?\n\n› 1. Yes, grant these permissions for this turn\n  2. No, continue without permissions\n\n  Press enter to confirm or esc to cancel";
-        assert!(parse(edit).is_none());
-        assert!(parse(grant).is_none());
-        let partial_edit = parse(&edit.replace("\n\n› 1.", "\n  file: /test/a\n\n› 1.")).unwrap();
-        let partial_grant =
-            parse(&grant.replace("\n\n› 1.", "\n  network access\n\n› 1.")).unwrap();
-        assert_eq!(partial_edit.target(Choice::AllowOnce), None);
-        assert_eq!(partial_grant.target(Choice::AllowOnce), None);
+        assert!(parse(edit).is_err());
+        assert!(parse(grant).is_err());
+        assert!(parse(&edit.replace("\n\n› 1.", "\n  file: /test/a\n\n› 1.")).is_err());
+        assert!(parse(&grant.replace("\n\n› 1.", "\n  network access\n\n› 1.")).is_err());
     }
 
     #[test]
     fn codex_rejects_an_incomplete_or_ambiguous_picker() {
-        assert!(parse(&SHELL_SCREEN.replace("› 1.", "  1.")).is_none());
-        assert!(parse(&SHELL_SCREEN.replace("  3.", "› 3.")).is_none());
-        assert!(parse(&SHELL_SCREEN.replace("  3.", "  4.")).is_none());
-        assert!(parse(&format!("{SHELL_SCREEN}\n› Ask Codex to do anything")).is_none());
+        assert!(parse(&SHELL_SCREEN.replace("› 1.", "  1.")).is_err());
+        assert!(parse(&SHELL_SCREEN.replace("  3.", "› 3.")).is_err());
+        assert!(parse(&SHELL_SCREEN.replace("  3.", "  4.")).is_err());
+        assert!(parse(&format!("{SHELL_SCREEN}\n› Ask Codex to do anything")).is_err());
         assert!(
-            parse(&SHELL_SCREEN.replace("Press enter to confirm or esc to cancel", "")).is_none()
+            parse(&SHELL_SCREEN.replace("Press enter to confirm or esc to cancel", "")).is_err()
         );
     }
 
@@ -370,8 +331,8 @@ mod tests {
             "  $ /usr/bin/touch /test/marker",
             "  $ /usr/bin/touch /test/marker\n  Would you like to run the following command?\n  $ /usr/bin/false",
         );
-        assert!(parse(&spoofed).is_none());
-        assert!(parse(&format!("  Folder access\n{SHELL_SCREEN}")).is_some());
+        assert!(parse(&spoofed).is_err());
+        assert!(parse(&format!("  Folder access\n{SHELL_SCREEN}")).is_ok());
     }
 
     #[test]
@@ -380,7 +341,7 @@ mod tests {
             "  $ /usr/bin/touch /test/marker",
             "  $ /bin/true\n  $ /usr/bin/touch /test/marker",
         );
-        assert!(parse(&multiple).is_none());
+        assert!(parse(&multiple).is_err());
         let misleading = SHELL_SCREEN.replace("Yes, proceed (y)", "Yes, proceed (always)");
         assert_eq!(parse(&misleading).unwrap().target(Choice::AllowOnce), None);
         let multiline = SHELL_SCREEN.replace(
@@ -388,7 +349,12 @@ mod tests {
             "  $ printf '%s'\n  '/test/marker'",
         );
         assert_eq!(
-            parse(&multiline).unwrap().to_json()["command"],
+            parse(&multiline)
+                .unwrap()
+                .subject
+                .split_once("$ ")
+                .unwrap()
+                .1,
             "printf '%s'\n'/test/marker'"
         );
     }

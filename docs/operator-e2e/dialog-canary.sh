@@ -75,7 +75,7 @@ c_fixture() {
   case "$1" in
     kiro) echo "$HERE/../../tests/fixtures/replay/kiro/03-permission-dialog.screen.txt" ;;
     opencode) echo "$HERE/../../tests/fixtures/replay/opencode/03-permission-dialog.screen.txt" ;;
-    codex) echo "$HERE/../../tests/fixtures/replay/codex/03-permission-dialog.screen.txt" ;;
+    codex) echo "$HERE/../../tests/fixtures/codex-0.177.1/03-permission-dialog.screen.txt" ;;
     *) echo "" ;;
   esac
 }

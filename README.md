@@ -46,13 +46,13 @@ which answers a permission dialog may receive.
 - **Blocked-dialog handling.** `send_input` refuses to type while a pane is blocked
   on a dialog and returns `pane_blocked`. `answer_dialog` accepts only `allow_once`
   or `deny_once`; the rule-creating options cannot be chosen. It reads the dialog
-  for the pane's agent (`kiro`, `devin`, or `opencode`), re-checks the dialog, its kind and its
+  for the pane's agent (`kiro`, `devin`, `opencode`, or `codex`), re-checks the dialog, its kind and its
   turn number before it presses Enter. A Devin dialog never selects `Bypass mode`.
 - **Launch profiles.** `start_pane` starts only what the operator's profiles file
   allows: a fixed `argv`, a list of allowed working directories, and environment
   variables. Each variable is a literal value or is read when the pane starts from
   a `keychain:` (macOS Keychain) or `env:` source. A profile names its `agent`
-  (`kiro`, `devin`, or `opencode`) and a `permission_mode` (`normal`, `accept-edits`, or
+  (`kiro`, `devin`, `opencode`, or `codex`) and a `permission_mode` (`normal`, `accept-edits`, or
   `bypass`). Caller-chosen commands are off
   unless the file sets `"allow_arbitrary_command": true`, and such panes never get
   a profile's environment. Without a profiles file, `start_pane` starts nothing.
@@ -250,3 +250,12 @@ is in [docs/operations.md](docs/operations.md#known-limits-mvp-scope).
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+### Codex 0.177.1
+
+The measured Codex shell picker can be answered through `answer_dialog` when
+Codex reports OSC 7501 `blocked:permission`. Codex 0.177.1 was observed sending
+native `idle`, `working`, `blocked:permission`, and turn-end `done` states
+in isolated PTY runs.
+Folder access, edit, and grant dialogs require confirmation by the operator at
+the terminal; MCP cannot confirm them. See [Codex measurement notes](docs/codex.md).

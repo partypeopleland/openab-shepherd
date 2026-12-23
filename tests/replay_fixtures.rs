@@ -1,7 +1,7 @@
 //! The recorded replay fixtures of issue #76 (`tests/fixtures/replay/<agent>/`), made by
 //! `examples/record_tail.rs` through `docs/operator-e2e/record-replay-fixture.sh`.
 //!
-//! Only kiro and opencode are recorded; claude and codex are on hold (issue #93). This test
+//! Only kiro and opencode have complete recorder replay sets; Codex has a separate measured PTY screen fixture, and Claude is on hold (issue #93). This test
 //! checks the files; replaying each tail into a fresh emulator and comparing the final screen
 //! is `native::tests_replay_fixtures` (the emulator is crate-private).
 

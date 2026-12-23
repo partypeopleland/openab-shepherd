@@ -29,7 +29,7 @@ For `kiro`, `devin`, `opencode` or `codex` (one per run):
    tool and its command line, the options in order. Account names, paths, banners and the model's own
    wording differ from run to run, so it never compares bytes. The check is
    [`dialog-canary-check.py`](dialog-canary-check.py). For Kiro and OpenCode the reference is the
-   committed fixture `tests/fixtures/replay/<agent>/03-permission-dialog.screen.txt`; Devin has no
+   committed fixture `tests/fixtures/replay/<agent>/03-permission-dialog.screen.txt` (Codex uses `tests/fixtures/codex-0.177.1/`); Devin has no
    fixture file, so the layout `src/devin_dialog.rs` defines is the reference.
 7. Calls `answer_dialog deny_once` and requires success. This goes through the production parser, so
    the script and the shipped rule cannot disagree about what a dialog is. (For OpenCode the dialect
@@ -105,7 +105,7 @@ Devin and OpenCode it accepts the recorded dialog, rejects a changed copy, and r
 parser to reach the same verdict. It also checks that Codex's shell fixture is accepted and a
 second `$ ` command is rejected. `cargo test --test
 operator_e2e_docs` checks that the script parses and that this runbook and the README list it.
-The Codex 0.177.1 fixture is in `tests/fixtures/replay/codex/`; the parser's unit test checks it.
+The Codex 0.177.1 fixture is the sanitized live PTY capture in `tests/fixtures/codex-0.177.1/`; the parser and canary parity tests check it.
 
 ## Results for the issue
 

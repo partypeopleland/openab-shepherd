@@ -6,21 +6,8 @@
           "choice": {
             "enum": [
               "allow_once",
-              "deny_once",
-              "operator_trust"
+              "deny_once"
             ],
-            "type": "string"
-          },
-          "choice_source": {
-            "description": "Required for operator_trust: the authenticated human client ID.",
-            "type": "string"
-          },
-          "expected_directory": {
-            "description": "Required for operator_trust: the directory covered by the trust decision as shown in read_output.",
-            "type": "string"
-          },
-          "selection": {
-            "description": "Required for operator_trust: the exact visible option label.",
             "type": "string"
           },
           "terminal": {
@@ -326,7 +313,7 @@
             "type": "object"
           },
           "extra_args": {
-            "description": "With profile only: call-level flags appended after the profile's own arguments (never before them, never replacing one). Needs the start:args scope. Each element follows the input rules; the profile's argv and extra_args together stay within 256 elements; an agent's refused flags (OpenCode auto-approve, Devin --permission-mode and --respect-workspace-trust) are refused here too. They run with the profile's credentials, so do not put a secret in them. Not the profile file's extra_args key, which the operator fixes. An older server ignores this field: read the argv in the returned pane to see what ran.",
+            "description": "With profile only: call-level flags appended after the profile's own arguments (never before them, never replacing one). Needs the start:args scope. Each element follows the input rules; the profile's argv and extra_args together stay within 256 elements; an agent's refused flags (OpenCode auto-approve, Devin --permission-mode and --respect-workspace-trust, Codex approval/sandbox bypass and config/profile overrides) are refused here too. They run with the profile's credentials, so do not put a secret in them. Not the profile file's extra_args key, which the operator fixes. An older server ignores this field: read the argv in the returned pane to see what ran.",
             "items": {
               "type": "string"
             },

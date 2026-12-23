@@ -1,0 +1,14 @@
+{
+  "source": "Codex CLI 0.177.1 interactive PTY capture",
+  "captured_at": "2026-12-23",
+  "terminal_size": "120x40",
+  "command": "touch /test/codex-fixture/canary_marker.txt",
+  "normalization": "Isolated /tmp path and marker name replaced; ANSI stream rendered to final screen",
+  "osc_7501": [
+    "idle",
+    "working",
+    "blocked:permission"
+  ],
+  "approval": "No option selected; command not executed",
+  "turn_end_probe": "Separate no-tool turn reported idle, working, done"
+}

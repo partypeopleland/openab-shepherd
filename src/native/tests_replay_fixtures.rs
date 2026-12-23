@@ -1,6 +1,6 @@
 //! Issue #76: replay each recorded tail (`tests/fixtures/replay/<agent>/*.raw`) into a fresh
 //! emulator through the production `replay()` and compare the final screen with the saved
-//! `.screen.txt`. kiro and opencode only; claude and codex are on hold (issue #93).
+//! `.screen.txt`. kiro and opencode have complete replay sets; Codex has a separate measured PTY screen fixture.
 
 use super::replay::replay;
 use std::path::PathBuf;

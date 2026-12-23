@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Codex CLI 0.177.1 shell picker support uses a measured PTY screen and native
+  OSC 7501 status. Folder access stays with the terminal operator; MCP trust
+  relay was removed. Codex launch flag checks and dialog canary parity were
+  tightened (issue #93).
+
 - Kiro permission dialogs: `fs_read` (a read outside the workspace, measured on kiro-cli 3.3.0)
   is now accepted, so `answer_dialog` can answer it. Web search and wrapped shell commands stay
   refused. Fixtures for the new-file write, web fetch and web search keys and the wrapped shell

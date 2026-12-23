@@ -1364,7 +1364,7 @@ pub fn definitions() -> Value {
                     "argv": {"type": "array", "items": {"type": "string"}, "description": "Program and arguments; non-empty. Only when arbitrary commands are allowed."},
                     "line": {"type": "string", "description": "Shell line run by sh -c. Only when arbitrary commands are allowed."},
                     "agent": {"type": "string", "enum": ["kiro", "devin", "opencode", "codex"], "description": "With argv or line only (refused with profile, which fixes its agent): the agent the program is. Optional; without it the pane has no agent and answer_dialog refuses it."},
-                    "extra_args": {"type": "array", "items": {"type": "string"}, "description": "With profile only: call-level flags appended after the profile's own arguments (never before them, never replacing one). Needs the start:args scope. Each element follows the input rules; the profile's argv and extra_args together stay within 256 elements; an agent's refused flags (OpenCode auto-approve, Devin --permission-mode and --respect-workspace-trust) are refused here too. They run with the profile's credentials, so do not put a secret in them. Not the profile file's extra_args key, which the operator fixes. An older server ignores this field: read the argv in the returned pane to see what ran."},
+                    "extra_args": {"type": "array", "items": {"type": "string"}, "description": "With profile only: call-level flags appended after the profile's own arguments (never before them, never replacing one). Needs the start:args scope. Each element follows the input rules; the profile's argv and extra_args together stay within 256 elements; an agent's refused flags (OpenCode auto-approve, Devin --permission-mode and --respect-workspace-trust, Codex approval/sandbox bypass and config/profile overrides) are refused here too. They run with the profile's credentials, so do not put a secret in them. Not the profile file's extra_args key, which the operator fixes. An older server ignores this field: read the argv in the returned pane to see what ran."},
                     "cwd": {"type": "string", "description": "Working directory (absolute)."},
                     "env": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Extra environment variables for an argv or line pane only (refused with profile): at most 32, names [A-Z_][A-Z0-9_]*, values under the same input rules (empty allowed; leading and trailing whitespace is trimmed). A backend may refuse protected names (the native backend refuses HOME, PATH, USER, LANG, TERM and DYLD_*/LD_*); a backend without per-run environments returns unsupported."},
                     "name": {"type": "string", "description": "Pane name: 1-32 of a-z, 0-9, '-', '_', '.'. Optional; Shepherd picks one when it is missing."}
@@ -1385,7 +1385,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "read_output",
-            "description": "Read a pane's screen (lines=0) or its last N lines of history. ANSI CSI and OSC escape sequences are removed from text. TUI redraw noise is not removed. Returns text, complete, source (screen, history, stitched, or other), and reason (why only the screen was read: blocked, other, or null). For Codex and lines=0, a recognized blocked picker also returns dialog with the visible title, options, cursor, default_option and answerable choices (zero-based indexes).",
+            "description": "Read a pane's screen (lines=0) or its last N lines of history. ANSI CSI and OSC escape sequences are removed from text. TUI redraw noise is not removed. Returns text, complete, source (screen, history, stitched, or other), and reason (why only the screen was read: blocked, other, or null).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1438,15 +1438,12 @@ pub fn definitions() -> Value {
         },
         {
             "name": "answer_dialog",
-            "description": "Answer a permission dialog in a pane that is blocked with kind permission: allow_once or deny_once. Rule-creating options are not offered. The tool reads the screen, waiting up to 3 s (re-reading every 200 ms) for the dialog to render, because kiro-cli reports blocked before it draws the dialog; between reads it checks the pane is still blocked with kind permission in the same turn, and if the dialog never renders it refuses without sending anything. It then moves the cursor with up/down keys, reads the screen again until the cursor is confirmed on the chosen option, checks again that the pane is still blocked with kind permission in the same turn, and only then presses Enter. On any mismatch it sends nothing more and returns what it saw. Other Shepherd calls that type into the same pane wait until it finishes. A person at the terminal or another client of the terminal backend can still act between the last check and Enter when the terminal backend has no conditional key press; the native backend checks the status and presses Enter in one step. The dialog is parsed from screen text. The dialect is the pane's agent, set by the launch profile that started it: kiro (measured on kiro-cli 3.3.0 V3 for shell, fs_write, mcp and web_fetch permission dialogs; shell also on 3.1.0) or devin (Devin CLI 3000.12.43 and 3000.12.57 shell command dialogs; Devin never selects Bypass mode, and a highlight that does not land on the choice sends Esc, which cancels, then refuses); opencode (OpenCode v2.2.7): deny_once sends Esc, which cancels like Reject, after the pane is blocked with kind permission and the screen shows the whole expected dialog; allow_once presses Enter only when the styled screen, read in the same step as the key, shows Allow once with a background that differs from both other options while those two share one background, compared as palette-or-truecolor values so it works with either (otherwise it is refused with no keys sent), and Always allow is never selected. Codex CLI 0.177.1: supports recognized permission pickers and deny_once to Skip an update. Folder access requires operator_trust, an exact selection and expected_directory from read_output, and choice_source equal to the authenticated client ID. Only a named client with dialog and attach:write can relay this choice. Follow with wait_status.",
+            "description": "Answer a permission dialog in a pane that is blocked with kind permission: allow_once or deny_once. Rule-creating options are not offered. The tool reads the screen, waiting up to 3 s (re-reading every 200 ms) for the dialog to render, because kiro-cli reports blocked before it draws the dialog; between reads it checks the pane is still blocked with kind permission in the same turn, and if the dialog never renders it refuses without sending anything. It then moves the cursor with up/down keys, reads the screen again until the cursor is confirmed on the chosen option, checks again that the pane is still blocked with kind permission in the same turn, and only then presses Enter. On any mismatch it sends nothing more and returns what it saw. Other Shepherd calls that type into the same pane wait until it finishes. A person at the terminal or another client of the terminal backend can still act between the last check and Enter when the terminal backend has no conditional key press; the native backend checks the status and presses Enter in one step. The dialog is parsed from screen text. The dialect is the pane's agent, set by the launch profile that started it: kiro (measured on kiro-cli 3.3.0 V3 for shell, fs_write, mcp and web_fetch permission dialogs; shell also on 3.1.0) or devin (Devin CLI 3000.12.43 and 3000.12.57 shell command dialogs; Devin never selects Bypass mode, and a highlight that does not land on the choice sends Esc, which cancels, then refuses); opencode (OpenCode v2.2.7): deny_once sends Esc, which cancels like Reject, after the pane is blocked with kind permission and the screen shows the whole expected dialog; allow_once presses Enter only when the styled screen, read in the same step as the key, shows Allow once with a background that differs from both other options while those two share one background, compared as palette-or-truecolor values so it works with either (otherwise it is refused with no keys sent), and Always allow is never selected. Codex CLI 0.177.1: supports measured shell permission pickers and deny_once to Skip an update. Folder access, edit and grant pickers require the operator at the terminal; MCP never confirms them. Follow with wait_status.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "terminal": {"type": "string"},
-                    "choice": {"type": "string", "enum": ["allow_once", "deny_once", "operator_trust"]},
-                    "choice_source": {"type": "string", "description": "Required for operator_trust: the authenticated human client ID."},
-                    "selection": {"type": "string", "description": "Required for operator_trust: the exact visible option label."},
-                    "expected_directory": {"type": "string", "description": "Required for operator_trust: the directory covered by the trust decision as shown in read_output."}
+                    "choice": {"type": "string", "enum": ["allow_once", "deny_once"]}
                 },
                 "required": ["terminal", "choice"]
             }
@@ -1545,22 +1542,6 @@ pub fn call(sh: &Shepherd, name: &str, args: &Args) -> Result<Value, ToolError> 
     call_as(sh, crate::clients::DEFAULT_ID, name, args)
 }
 
-pub(crate) fn call_authenticated(
-    sh: &Shepherd,
-    caller: &crate::clients::Caller,
-    name: &str,
-    args: &Args,
-) -> Result<Value, ToolError> {
-    if name == "answer_dialog" {
-        let operator = caller
-            .has(crate::clients::Scope::AttachWrite)
-            .then_some(caller.client());
-        answer_dialog(sh, args, operator)
-    } else {
-        call_as(sh, caller.client(), name, args)
-    }
-}
-
 /// Run one tool for `client`, the id of the matched caller. Most tools do
 /// not care who asked; the routine tools record who created a routine.
 pub fn call_as(sh: &Shepherd, client: &str, name: &str, args: &Args) -> Result<Value, ToolError> {
@@ -1572,7 +1553,7 @@ pub fn call_as(sh: &Shepherd, client: &str, name: &str, args: &Args) -> Result<V
         "wait_status" => wait_status(sh, args),
         "list_panes" => list_panes(sh, args),
         "interrupt_pane" => interrupt_pane(sh, args),
-        "answer_dialog" => answer_dialog(sh, args, None),
+        "answer_dialog" => answer_dialog(sh, args),
         "remove_pane" => remove_pane(sh, args),
         "draft_clear" => draft_clear(sh, args),
         "routine_create" => routine_create(sh, client, args),
@@ -2340,21 +2321,12 @@ fn read_output(sh: &Shepherd, args: &Args) -> Result<Value, ToolError> {
         .read(&info.reference(), lines as u32)
         .map_err(|err| backend_failure(Some(&terminal), err))?;
     let text = strip_terminal_escapes(&screen.text);
-    let mut out = json!({
+    let out = json!({
         "text": text,
         "complete": screen.complete,
         "source": screen.source.as_ref().map(|source| source.as_str()),
         "reason": screen.limit.as_ref().map(|limit| limit.as_str()),
     });
-    if lines == 0 && screen.complete == Some(true) && sh.agent_of(&terminal) == Some(Agent::Codex) {
-        if let Some(dialog) = codex_dialog::parse(&text).filter(|dialog| {
-            info.status
-                .as_ref()
-                .is_some_and(|status| status.is_blocked_with(dialog.kind.status_kind()))
-        }) {
-            out["dialog"] = dialog.to_json();
-        }
-    }
     Ok(out)
 }
 
@@ -2937,38 +2909,9 @@ fn unsupported(op: &str) -> ToolError {
     )
 }
 
-fn answer_dialog(sh: &Shepherd, args: &Args, operator: Option<&str>) -> Result<Value, ToolError> {
+fn answer_dialog(sh: &Shepherd, args: &Args) -> Result<Value, ToolError> {
     let terminal = terminal_arg(args)?;
     let choice_text = required_str(args, "choice")?;
-    if choice_text == "operator_trust" {
-        let source = required_str(args, "choice_source")?;
-        if operator != Some(source) {
-            return Err(ToolError::new(
-                "forbidden",
-                "The trust choice source must match the authenticated human client",
-            ));
-        }
-        let selection = required_str(args, "selection")?;
-        let directory = required_str(args, "expected_directory")?;
-        let (_guard, pane, info) = lock_pane(sh, &terminal)?;
-        if sh.agent_of(&terminal) != Some(Agent::Codex) {
-            return Err(ToolError::new(
-                "refused",
-                "Operator trust choices require a Codex pane",
-            ));
-        }
-        return answer_codex(
-            sh,
-            &terminal,
-            &pane,
-            &info,
-            CodexAnswer::Trust {
-                source,
-                selection,
-                directory,
-            },
-        );
-    }
     let choice = Choice::parse(choice_text)
         .ok_or_else(|| format!("choice must be allow_once or deny_once, not {choice_text:?}"))?;
     let caps = sh.backend.capabilities();
@@ -2981,7 +2924,7 @@ fn answer_dialog(sh: &Shepherd, args: &Args, operator: Option<&str>) -> Result<V
     let (_guard, pane, got) = lock_pane(sh, &terminal)?;
 
     if sh.agent_of(&terminal) == Some(Agent::Codex) {
-        return answer_codex(sh, &terminal, &pane, &got, CodexAnswer::Permission(choice));
+        return answer_codex(sh, &terminal, &pane, &got, choice);
     }
 
     // 1. Only a pane blocked on a permission dialog.
@@ -3238,13 +3181,23 @@ fn answer_dialog(sh: &Shepherd, args: &Args, operator: Option<&str>) -> Result<V
     Ok(answer)
 }
 
-enum CodexAnswer<'a> {
-    Permission(Choice),
-    Trust {
-        source: &'a str,
-        selection: &'a str,
-        directory: &'a str,
-    },
+fn codex_seen(dialog: &codex_dialog::CodexDialog) -> Value {
+    let subject = dialog.subject.strip_prefix("$ ").unwrap_or(&dialog.subject);
+    json!({
+        "agent": "codex", "kind": match dialog.kind {
+            codex_dialog::Kind::Permission => "permission",
+            codex_dialog::Kind::Trust => "trust",
+            codex_dialog::Kind::Update => "update",
+        },
+        "title": dialog.title,
+        "subject": subject,
+        "options": dialog.options,
+        "cursor": dialog.cursor,
+        "choices": {
+            "allow_once": dialog.target(Choice::AllowOnce),
+            "deny_once": dialog.target(Choice::DenyOnce),
+        },
+    })
 }
 
 fn answer_codex(
@@ -3252,7 +3205,7 @@ fn answer_codex(
     terminal: &str,
     pane: &TerminalRef,
     info: &TerminalInfo,
-    answer: CodexAnswer<'_>,
+    choice: Choice,
 ) -> Result<Value, ToolError> {
     let Some(turn) = info.turn else {
         return Err(
@@ -3278,6 +3231,7 @@ fn answer_codex(
         }
         let screen = read_screen(sh, pane, terminal)?;
         if let Some(dialog) = codex_dialog::parse(&screen)
+            .ok()
             .filter(|dialog| status.is_blocked_with(dialog.kind.status_kind()))
         {
             first = Some(dialog);
@@ -3285,30 +3239,30 @@ fn answer_codex(
         }
     }
     let Some(first) = first else {
-        return Err(
-            ToolError::new("refused", "Cannot verify a complete Codex dialog")
-                .with("terminal", terminal),
-        );
+        return Err(refusal(
+            terminal,
+            choice,
+            "Cannot verify a complete Codex dialog".to_string(),
+            json!({"status": status_json(info.status.as_ref())}),
+            &[],
+        ));
     };
-    let target = match answer {
-        CodexAnswer::Permission(choice) => first.target(choice),
-        CodexAnswer::Trust {
-            selection,
-            directory,
-            ..
-        } => first.trust_target(selection, directory),
-    };
+    let target = first.target(choice);
     let Some(target) = target else {
-        let (code, message) = match (&answer, first.kind) {
-            (CodexAnswer::Permission(_), codex_dialog::Kind::Trust) => (
+        let (code, message) = if first.kind == codex_dialog::Kind::Trust {
+            (
                 "pane_needs_trust_acceptance",
-                "Relay the operator's Codex trust choice with operator_trust and an authenticated human client",
-            ),
-            _ => ("refused", "This choice or expected directory does not match the Codex dialog"),
+                "Confirm Codex folder access at the terminal",
+            )
+        } else {
+            (
+                "refused",
+                "This Codex picker or choice is not supported by MCP",
+            )
         };
         return Err(ToolError::new(code, message)
             .with("terminal", terminal)
-            .with("dialog", first.to_json())
+            .with("seen", codex_seen(&first))
             .with("keys_sent", json!([])));
     };
 
@@ -3320,7 +3274,7 @@ fn answer_codex(
     };
     let press_checked = |key: Key, cursor: usize| {
         sh.backend.keys_if_screen(pane, &[key], &guard, &|screen| {
-            let now = codex_dialog::parse(&screen.text());
+            let now = codex_dialog::parse(&screen.text()).ok();
             if now.is_some_and(|now| now.cursor == cursor && now.same_prompt(&first)) {
                 Ok(())
             } else {
@@ -3334,9 +3288,9 @@ fn answer_codex(
     // option. Other choices use Up/Down and verified Enter.
     let moves = target as isize - first.cursor as isize;
     let mut sent = Vec::new();
-    let cancel_with_escape = matches!(&answer, CodexAnswer::Permission(Choice::DenyOnce))
-        && first.options[target].starts_with(codex_dialog::CANCEL_LABEL);
-    if matches!(&answer, CodexAnswer::Permission(Choice::DenyOnce)) && !cancel_with_escape {
+    let cancel_with_escape =
+        choice == Choice::DenyOnce && first.options[target].starts_with(codex_dialog::CANCEL_LABEL);
+    if choice == Choice::DenyOnce && !cancel_with_escape {
         let low = first.cursor.min(target);
         let high = first.cursor.max(target);
         if high > low + 1
@@ -3375,6 +3329,7 @@ fn answer_codex(
                 }
                 let screen = read_screen(sh, pane, terminal)?;
                 if codex_dialog::parse(&screen)
+                    .ok()
                     .is_some_and(|now| now.cursor == cursor && now.same_prompt(&first))
                 {
                     confirmed = true;
@@ -3394,20 +3349,14 @@ fn answer_codex(
     };
     let result = result
         .map_err(|err| backend_failure(Some(terminal), err).with("keys_sent", json!(sent)))?;
-    if first.options[target].starts_with(codex_dialog::CANCEL_LABEL) {
+    if choice == Choice::DenyOnce {
         sh.mark_answered(terminal);
     } else {
         sh.clear_answer(terminal);
     }
-    let mut out = first.to_json();
+    let mut out = codex_seen(&first);
     out["terminal"] = json!(terminal);
-    match answer {
-        CodexAnswer::Permission(choice) => out["choice"] = json!(choice.as_str()),
-        CodexAnswer::Trust { source, .. } => {
-            out["choice"] = json!("operator_trust");
-            out["choice_source"] = json!(source);
-        }
-    }
+    out["choice"] = json!(choice.as_str());
     out["selected"] = json!(first.options[target]);
     out["moves"] = json!(moves);
     out["keys_result"] = result.to_json();
@@ -5163,7 +5112,8 @@ mod tests {
         state.screen = Some(crate::dialog::fixtures::dialog_on_allow());
     }
 
-    const CODEX_PICKER: &str = "  Would you like to run the following command?\n\n  Environment: local\n  $ /bin/true\n\n› 1. Yes, proceed\n  2. No, and tell Codex what to do differently\n\n  Press enter to confirm or esc to cancel";
+    const CODEX_PICKER: &str =
+        include_str!("../tests/fixtures/codex-0.177.1/03-permission-dialog.screen.txt");
     const CODEX_TRUST_PICKER: &str = "  Folder access\n  /test/project\n\n› 1. Trust and continue\n  2. Back to Agent Command Center\n\n  enter continue · esc back · ^c quit";
     const CODEX_UPDATE_PICKER: &str = "  Update available · 0.177.1 → 0.999.0\n\n› 1. Update now (runs `npm install -g @openai/codex`)\n  2. Skip\n  3. Skip until next version\n\n  enter continue · esc skip";
 
@@ -5196,7 +5146,10 @@ mod tests {
 
     #[test]
     fn codex_multiple_shell_commands_expose_no_dialog_and_send_no_key() {
-        let screen = CODEX_PICKER.replace("  $ /bin/true", "  $ /bin/true\n  $ /bin/false");
+        let screen = CODEX_PICKER.replace(
+            "  $ touch /test/codex-fixture/canary_marker.txt",
+            "  $ /bin/true\n  $ /bin/false",
+        );
         let (fake, sh) = codex_picker_fake("permission", &screen);
         let output = call(&sh, "read_output", &args(json!({"terminal": "work"}))).unwrap();
         assert!(output.get("dialog").is_none());
@@ -5212,37 +5165,14 @@ mod tests {
     }
 
     #[test]
-    fn codex_read_output_exposes_only_a_complete_matching_blocked_dialog() {
-        let (fake, sh) = codex_picker_fake("permission", CODEX_PICKER);
+    fn codex_read_output_returns_the_same_screen_contract_as_other_agents() {
+        let (_, sh) = codex_picker_fake("permission", CODEX_PICKER);
         let current = call(&sh, "read_output", &args(json!({"terminal": "work"}))).unwrap();
-        assert_eq!(current["dialog"]["agent"], "codex");
-        assert_eq!(current["dialog"]["command"], "/bin/true");
-        assert_eq!(current["dialog"]["choices"]["allow_once"], 0);
-        let history = call(
-            &sh,
-            "read_output",
-            &args(json!({"terminal": "work", "lines": 1})),
-        )
-        .unwrap();
-        assert!(history.get("dialog").is_none());
-        fake.state.lock().unwrap().panes[0].status = Some(ProgramStatus {
-            state: State::Blocked,
-            kind: Some("question".to_string()),
-        });
-        let wrong_kind = call(&sh, "read_output", &args(json!({"terminal": "work"}))).unwrap();
-        assert!(wrong_kind.get("dialog").is_none());
-        fake.state.lock().unwrap().panes[0].status = Some(ProgramStatus {
-            state: State::Blocked,
-            kind: Some("permission".to_string()),
-        });
-        fake.state.lock().unwrap().screen =
-            Some(CODEX_PICKER.replace("Press enter to confirm or esc to cancel", ""));
-        let incomplete = call(&sh, "read_output", &args(json!({"terminal": "work"}))).unwrap();
-        assert!(incomplete.get("dialog").is_none());
-        fake.state.lock().unwrap().screen = Some(CODEX_PICKER.to_string());
-        sh.assume_agent("work", Agent::Kiro);
-        let other_agent = call(&sh, "read_output", &args(json!({"terminal": "work"}))).unwrap();
-        assert!(other_agent.get("dialog").is_none());
+        assert!(current["text"]
+            .as_str()
+            .unwrap()
+            .contains("Would you like to run the following command?"));
+        assert!(current.get("dialog").is_none());
     }
 
     #[test]
@@ -5268,30 +5198,8 @@ mod tests {
     }
 
     #[test]
-    fn codex_permission_deny_once_selects_the_visible_denial() {
-        let screen =
-            CODEX_PICKER.replace("› 1. Yes, proceed\n  2. No", "  1. Yes, proceed\n› 2. No");
-        let (fake, sh) = codex_picker_fake("permission", &screen);
-        let denied = call(
-            &sh,
-            "answer_dialog",
-            &args(json!({"terminal": "work", "choice": "deny_once"})),
-        )
-        .unwrap();
-        assert_eq!(
-            denied["selected"],
-            "No, and tell Codex what to do differently"
-        );
-        assert_eq!(key_names(&fake), [["esc"]]);
-    }
-
-    #[test]
     fn codex_deny_uses_escape_without_visiting_persistent_allow() {
-        let screen = CODEX_PICKER.replace(
-            "  2. No, and tell Codex what to do differently",
-            "  2. Yes, and don't ask again for this command\n  3. No, and tell Codex what to do differently",
-        );
-        let (fake, sh) = codex_picker_fake("permission", &screen);
+        let (fake, sh) = codex_picker_fake("permission", CODEX_PICKER);
         let denied = call(
             &sh,
             "answer_dialog",
@@ -5300,26 +5208,9 @@ mod tests {
         .unwrap();
         assert_eq!(
             denied["selected"],
-            "No, and tell Codex what to do differently"
+            "No, and tell Codex what to do differently (esc)"
         );
         assert_eq!(key_names(&fake), [["esc"]]);
-    }
-
-    #[test]
-    fn codex_deny_refuses_to_cross_persistent_allow_without_escape_label() {
-        let screen = CODEX_PICKER.replace(
-            "  2. No, and tell Codex what to do differently",
-            "  2. Yes, and don't ask again for this command\n  3. No, continue without running it",
-        );
-        let (fake, sh) = codex_picker_fake("permission", &screen);
-        let refused = call(
-            &sh,
-            "answer_dialog",
-            &args(json!({"terminal": "work", "choice": "deny_once"})),
-        )
-        .unwrap_err();
-        assert_eq!(refused.data["error"], "refused");
-        assert!(key_names(&fake).is_empty());
     }
 
     #[test]
@@ -5347,52 +5238,34 @@ mod tests {
     }
 
     #[test]
-    fn codex_operator_trust_requires_the_authenticated_source_and_exact_directory() {
+    fn codex_folder_access_requires_terminal_confirmation() {
         let (fake, sh) = codex_picker_fake("permission", CODEX_TRUST_PICKER);
-        let visible = call(&sh, "read_output", &args(json!({"terminal": "work"}))).unwrap();
-        assert_eq!(visible["dialog"]["expected_directory"], "/test/project");
-        assert_eq!(visible["dialog"]["requires_operator_confirmation"], true);
-        let operator = Caller::new(
-            "art",
-            [Scope::Dialog, Scope::AttachWrite],
-            ProfileAccess::Any,
-        );
-        let request = |source: &str, directory: &str| {
-            args(json!({
-                "terminal": "work", "choice": "operator_trust", "choice_source": source,
-                "selection": "Trust and continue", "expected_directory": directory,
-            }))
-        };
-        let ordinary = call(
-            &sh,
-            "answer_dialog",
-            &args(json!({"terminal": "work", "choice": "allow_once"})),
-        )
-        .unwrap_err();
-        assert_eq!(ordinary.data["error"], "pane_needs_trust_acceptance");
-        let forged = call_authenticated(
-            &sh,
-            &operator,
-            "answer_dialog",
-            &request("minister", "/test/project"),
-        )
-        .unwrap_err();
-        assert_eq!(forged.data["error"], "forbidden");
-        let wrong_directory =
-            call_authenticated(&sh, &operator, "answer_dialog", &request("art", "/test"))
-                .unwrap_err();
-        assert_eq!(wrong_directory.data["error"], "refused");
+        for choice in ["allow_once", "deny_once", "operator_trust"] {
+            let result = call(
+                &sh,
+                "answer_dialog",
+                &args(json!({"terminal": "work", "choice": choice})),
+            )
+            .unwrap_err();
+            assert_eq!(
+                result.data["error"],
+                if choice == "operator_trust" {
+                    "invalid_input"
+                } else {
+                    "pane_needs_trust_acceptance"
+                }
+            );
+        }
         assert!(key_names(&fake).is_empty());
-        let accepted = call_authenticated(
-            &sh,
-            &operator,
-            "answer_dialog",
-            &request("art", "/test/project"),
-        )
-        .unwrap();
-        assert_eq!(accepted["choice_source"], "art");
-        assert_eq!(accepted["selected"], "Trust and continue");
-        assert_eq!(key_names(&fake), [["enter"]]);
+    }
+
+    #[test]
+    fn codex_wait_status_recognizes_measured_done_state() {
+        let (fake, sh) = codex_picker_fake("permission", CODEX_PICKER);
+        push_wait(&fake, wait_result(State::Done, Some(1)));
+        let out = wait_work(&sh);
+        assert_eq!(out["outcome"], "done");
+        assert_eq!(out["turn_complete"], true);
     }
 
     #[test]
@@ -5447,13 +5320,16 @@ mod tests {
             (CODEX_PICKER.to_string(), true),
             (
                 CODEX_PICKER.replace(
-                    "  $ /bin/true",
+                    "  $ touch /test/codex-fixture/canary_marker.txt",
                     "  $ /bin/true\n  Would you like to run the following command?\n  $ /bin/false",
                 ),
                 false,
             ),
             (
-                CODEX_PICKER.replace("  $ /bin/true", "  $ /bin/true\n  1. command output"),
+                CODEX_PICKER.replace(
+                    "  $ touch /test/codex-fixture/canary_marker.txt",
+                    "  $ /bin/true\n  1. command output",
+                ),
                 true,
             ),
         ] {

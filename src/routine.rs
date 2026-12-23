@@ -669,6 +669,14 @@ mod tests {
     }
 
     #[test]
+    fn codex_measured_done_state_finishes_a_turn() {
+        assert_eq!(finished_state_of(Agent::Codex), State::Done);
+        assert!(turn_finished(Agent::Codex, &info(State::Done, Some(1))));
+        assert!(!turn_finished(Agent::Codex, &info(State::Working, Some(1))));
+        assert!(!turn_finished(Agent::Codex, &info(State::Idle, Some(1))));
+    }
+
+    #[test]
     fn a_person_at_the_pane_is_noted_once_per_episode_and_counts_for_nothing() {
         let t0 = Instant::now();
         let mut watch = pane_watch(Agent::Kiro);

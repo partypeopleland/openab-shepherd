@@ -10,7 +10,7 @@ pub mod ansi;
 pub mod audit;
 pub mod backend;
 pub mod clients;
-mod codex_dialog;
+pub mod codex_dialog;
 pub mod config;
 pub mod devin_dialog;
 pub mod dialog;
